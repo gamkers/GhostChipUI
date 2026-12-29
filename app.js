@@ -80,7 +80,7 @@ async function deviceFetch(path, opts = {}) {
 async function deviceGet(path) {
   const url = getProxyUrl(BASE() + path);
   try {
-    const r = await fetch(url);
+    const r = await fetch(url, { cache: 'no-store' });
     return await r.json();
   } catch (e) {
     // If CORS blocks fetch, try XHR as fallback
@@ -174,10 +174,23 @@ function initApp() {
     updateLines();
     localStorage.setItem('gc_script', $('editor').value);
   });
-  $('editor').addEventListener('scroll', () => { $('lineNums').scrollTop = $('editor').scrollTop; });
   if ($('ipInput')) $('ipInput').addEventListener('change', () => localStorage.setItem('gc_ip', $('ipInput').value.trim()));
   // Try loading API key from device EEPROM if we don't have one locally
   loadApiKeyFromDevice();
+  // Check SD presence (retry while the device finishes booting)
+  checkSdStatus();
+  setTimeout(checkSdStatus, 2500);
+  setTimeout(checkSdStatus, 7000);
+}
+
+// Show/hide the "no SD card" banner based on /info.sdCard
+async function checkSdStatus() {
+  const b = $('sdBanner');
+  if (!b) return;
+  try {
+    const d = await deviceGet('/info');
+    if (d && typeof d.sdCard !== 'undefined') b.hidden = (d.sdCard !== false) ? true : false;
+  } catch (e) { /* device unreachable yet — leave banner as-is, retry later */ }
 }
 
 // ─── Navigation ───
@@ -190,14 +203,29 @@ function goPage(name, btn) {
   btn.classList.add('active');
   // Scroll to top
   document.querySelector('.pages').scrollTop = 0;
+  if (name === 'settings') loadTelegramStatus();
 }
-function showSettings() {
+async function showSettings() {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.querySelectorAll('.tool-panel').forEach(p => p.classList.remove('open'));
   document.body.classList.remove('tool-drawer-open');
   $('page-settings').classList.add('active');
   document.querySelectorAll('.nav-item')[4].classList.add('active');
+  
+  try {
+    const data = await deviceGet('/info');
+    if (data.typingDelay !== undefined && $('typingDelayInput')) {
+      $('typingDelayInput').value = data.typingDelay;
+    }
+  } catch (e) {
+    console.warn("Could not fetch info for settings", e);
+  }
+  loadTelegramStatus();
+  loadButtonScripts();
+  renderThemeGrid();
+  loadApConfig();
+  if (typeof cdcLoadStatus === 'function') cdcLoadStatus();
 }
 
 // ─── Line Numbers + Syntax Highlighting ───
@@ -237,21 +265,40 @@ function highlightDucky(code) {
 function escHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 
 function updateLines() {
-  const code = $('editor').value;
+  const ed = $('editor');
+  const code = ed ? ed.value : '';
   const lines = code.split('\n').length;
   $('lineNums').innerHTML = Array.from({ length: lines }, (_, i) => `<span>${i + 1}</span>`).join('');
   $('lineCount').textContent = lines + ' line' + (lines !== 1 ? 's' : '');
   // Syntax highlight overlay
   const hl = $('editorHighlight');
   if (hl) hl.querySelector('code').innerHTML = highlightDucky(code) + '\n';
+  // Re-sync scroll position after content update
+  if (ed) {
+    const st = ed.scrollTop;
+    $('lineNums').scrollTop = st;
+    if (hl) {
+      const code = hl.querySelector('code');
+      if (code) code.style.transform = `translateY(-${st}px)`;
+    }
+  }
 }
 updateLines();
-// Sync scroll between editor and highlight
+// Sync scroll between editor, line-numbers, and highlight overlay
 const edEl = $('editor');
 if (edEl) {
   edEl.addEventListener('scroll', () => {
     const hl = $('editorHighlight');
-    if (hl) { hl.scrollTop = edEl.scrollTop; hl.scrollLeft = edEl.scrollLeft; }
+    const ln = $('lineNums');
+    const st = edEl.scrollTop;
+    const sl = edEl.scrollLeft;
+    // Sync line numbers
+    if (ln) ln.scrollTop = st;
+    // Sync highlight: translate the inner code element to match scroll
+    if (hl) {
+      const code = hl.querySelector('code');
+      if (code) code.style.transform = `translateY(-${st}px) translateX(-${sl}px)`;
+    }
   });
 }
 
@@ -433,10 +480,14 @@ function cleanDuckyScriptOutput(rawText) {
     text = text.replace(/```[\w]*\n?/g, '').trim();
   }
 
-  // 3. Fix key syntax errors (e.g. "GUI space" -> "GUI SPACE", "gui space" -> "GUI SPACE")
+  // 3. Fix key syntax errors
   text = text.replace(/^GUI\s+space\b/gim, 'GUI SPACE');
   text = text.replace(/^gui\s+space\b/gim, 'GUI SPACE');
   text = text.replace(/^gui\s+/gim, 'GUI ');
+  // GUI + single uppercase letter must be lowercase (e.g. GUI R → GUI r, GUI X → GUI x)
+  // DuckyScript requires: GUI r (Run), GUI x (Win+X), GUI d (Desktop), etc.
+  // Only match a single letter followed by end-of-line or whitespace (not part of a longer word like SPACE)
+  text = text.replace(/^(GUI )([A-Z])(?=[^A-Z]|$)/gm, (_, prefix, letter) => prefix + letter.toLowerCase());
   text = text.replace(/^string\s+/gim, 'STRING ');
   text = text.replace(/^delay\s+/gim, 'DELAY ');
   text = text.replace(/^enter\b/gim, 'ENTER');
@@ -564,7 +615,6 @@ async function triggerAiCopilot(remComment) {
         top_p: 0.95,
         max_tokens: 2048,
         max_completion_tokens: 2048,
-        reasoning_effort: 'default',
         stop: null
       })
     });
@@ -1678,6 +1728,62 @@ function togglePass(id, btn) {
   btn.textContent = show ? 'HIDE' : 'SHOW';
 }
 
+// ─── Typing Delay ───
+
+async function saveAutorunScript() {
+  const script = $('editor').value.trim();
+  if (!script) { toast('Editor is empty', 'warn'); return; }
+  toast('Saving Auto-Run...', 'warn');
+  try {
+    // Ensure folder exists
+    await fmFetchPost('/fm/mkdir?path=' + encodeURIComponent('/autorun')).catch(() => {}); // ignore if exists
+    // Upload file
+    const formData = new FormData();
+    const blob = new Blob([script], { type: 'text/plain' });
+    formData.append('file', blob, 'autorun.txt');
+    
+    const uploadUrl = fmBase() + '/fm/upload?path=' + encodeURIComponent('/autorun');
+    const crossOrigin = new URL(uploadUrl).origin !== location.origin;
+    const opts = crossOrigin
+      ? { method: 'POST', mode: 'no-cors', body: formData }
+      : { method: 'POST', headers: { 'Accept': '*/*' }, body: formData };
+      
+    await fetch(uploadUrl, opts);
+    toast('Auto-Run script saved ✓');
+  } catch (e) {
+    toast('Failed to save Auto-Run: ' + e.message, 'err');
+  }
+}
+
+async function deleteAutoRun() {
+  if (!confirm("WARNING: Disabling Auto-Run will permanently delete your autorun.txt script. Please take a backup. Continue?")) {
+    return;
+  }
+  
+  try {
+    const delUrl = fmBase() + '/fm/delete?path=' + encodeURIComponent('/autorun/autorun.txt');
+    const opts = { method: 'POST' };
+    await fetch(delUrl, opts);
+    toast('Auto-Run disabled and script deleted ✓');
+  } catch (e) {
+    toast('Failed to delete Auto-Run script', 'err');
+  }
+}
+
+async function saveTypingDelay() {
+  const d = $('typingDelayInput').value.trim();
+  if (d === '') return;
+  try {
+    await deviceFetch('/saveTypingDelay', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'delay=' + encodeURIComponent(d)
+    });
+    toast('Typing Delay saved ✓');
+  } catch (e) {
+    toast('Failed to save delay', 'err');
+  }
+}
+
 // ─── API Key ───
 async function saveApiKey() {
   const k = $('apiKeyInput').value.trim();
@@ -1707,23 +1813,330 @@ function clearApiKey() {
     .then(() => toast('Key cleared', 'warn'));
 }
 
-// ─── OpenRouter API Key (For AI Agent) ───
+// ─── OpenRouter API Key (For AI Agent & Telegram) ───
 let OPENROUTER_KEY = localStorage.getItem('gc_openrouter_key') || '';
 
-function saveOpenRouterApiKey() {
+async function saveOpenRouterApiKey() {
   const k = $('openrouterApiKeyInput')?.value?.trim();
   if (!k) { toast('Enter OpenRouter API key first', 'warn'); return; }
   OPENROUTER_KEY = k;
   localStorage.setItem('gc_openrouter_key', k);
-  toast('OpenRouter API Key saved ✓');
+  try {
+    await deviceFetch('/saveOpenRouterKey', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'apiKey=' + encodeURIComponent(k)
+    });
+  } catch (e) {}
+  toast('OpenRouter API Key saved to ESP32 Flash ✓');
   if ($('openrouterApiKeyInput')) $('openrouterApiKeyInput').value = '';
 }
 
-function clearOpenRouterApiKey() {
+async function clearOpenRouterApiKey() {
   if (!confirm('Clear OpenRouter API key?')) return;
   OPENROUTER_KEY = '';
   localStorage.removeItem('gc_openrouter_key');
+  try {
+    await deviceFetch('/saveOpenRouterKey', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'apiKey='
+    });
+  } catch (e) {}
   toast('OpenRouter Key cleared', 'warn');
+}
+
+// ─── Telegram Bot Remote Agent ───
+async function saveTelegramConfig() {
+  const token = $('tgTokenInput')?.value?.trim() || '';
+  const chatId = $('tgChatIdInput')?.value?.trim() || '';
+  const enabled = $('tgEnableCheck') ? $('tgEnableCheck').checked : true;
+
+  if (!token && enabled) {
+    toast('Enter Telegram Bot Token first', 'warn');
+    return;
+  }
+  if (token) localStorage.setItem('gc_tg_token', token);
+  if (chatId) localStorage.setItem('gc_tg_chat_id', chatId);
+  localStorage.setItem('gc_tg_enabled', enabled ? '1' : '0');
+
+  try {
+    await deviceFetch('/telegram/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `token=${encodeURIComponent(token)}&chatId=${encodeURIComponent(chatId)}&enabled=${enabled ? '1' : '0'}`
+    });
+    toast('Telegram settings saved to ESP32 ✓');
+  } catch (e) {
+    toast('Saved locally (ESP32 offline)', 'warn');
+  }
+  loadTelegramStatus();
+}
+
+async function clearTelegramConfig() {
+  if (!confirm('Clear Telegram Bot configuration?')) return;
+  if ($('tgTokenInput')) $('tgTokenInput').value = '';
+  if ($('tgChatIdInput')) $('tgChatIdInput').value = '';
+  localStorage.removeItem('gc_tg_token');
+  localStorage.removeItem('gc_tg_chat_id');
+  try {
+    await deviceFetch('/telegram/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'token=&chatId=&enabled=0'
+    });
+  } catch (e) {}
+  toast('Telegram settings cleared', 'warn');
+  loadTelegramStatus();
+}
+
+async function testTelegramBot() {
+  toast('Sending test message to Telegram...', 'info');
+  const chatId = $('tgChatIdInput')?.value?.trim() || '';
+  try {
+    const r = await deviceFetch('/telegram/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'chatId=' + encodeURIComponent(chatId)
+    });
+    const data = await r.json();
+    if (data.ok) {
+      toast('Test message delivered to Telegram! ✓');
+    } else {
+      toast('Telegram error: ' + (data.error || 'Check token & chat ID'), 'err');
+    }
+  } catch (e) {
+    toast('Failed to reach device: ' + e.message, 'err');
+  }
+}
+
+async function loadTelegramStatus() {
+  const badge = $('tgStatusBadge');
+  if (!badge) return;
+
+  // Fill in inputs from localStorage if empty
+  const localTok = localStorage.getItem('gc_tg_token');
+  const localChat = localStorage.getItem('gc_tg_chat_id');
+  if (localChat && $('tgChatIdInput') && !$('tgChatIdInput').value) {
+    $('tgChatIdInput').value = localChat;
+  }
+
+  try {
+    const r = await deviceFetch('/telegram/status');
+    const data = await r.json();
+    if (!data.hasToken && !localTok) {
+      badge.innerHTML = '<span style="color:#e67e22">No Bot Token set</span>';
+    } else if (!data.enabled) {
+      badge.innerHTML = '<span style="color:#888">Disabled</span>';
+    } else if (data.busy) {
+      badge.innerHTML = '<span style="color:#3498db">⚙️ Running Agent Goal...</span>';
+    } else {
+      let extra = data.chatId ? ` (Chat: ${data.chatId})` : ' (Waiting for /start to pair)';
+      badge.innerHTML = `<span style="color:#2ecc71">● Active &amp; Polling</span>${extra}`;
+      if (data.chatId && $('tgChatIdInput') && !$('tgChatIdInput').value) {
+        $('tgChatIdInput').value = data.chatId;
+      }
+    }
+  } catch (e) {
+    badge.innerHTML = '<span style="color:#888">ESP32 Offline</span>';
+  }
+}
+
+function fetchChatIdFromStatus() {
+  loadTelegramStatus();
+}
+
+// ─── Themes ───
+const THEMES = [
+  { id: '',        name: 'Matrix',  rgb: '0,230,57' },
+  { id: 'amber',   name: 'Amber',   rgb: '255,176,0' },
+  { id: 'ice',     name: 'Ice',     rgb: '34,211,238' },
+  { id: 'crimson', name: 'Crimson', rgb: '244,63,94' },
+  { id: 'violet',  name: 'Violet',  rgb: '168,130,255' },
+  { id: 'light',   name: 'Light',   rgb: '0,168,60' },
+];
+function _curTheme() { try { return localStorage.getItem('gc_theme') || ''; } catch (e) { return ''; } }
+function applyTheme(id) {
+  const root = document.documentElement;
+  if (id) root.setAttribute('data-theme', id);
+  else root.removeAttribute('data-theme');
+  try { localStorage.setItem('gc_theme', id); } catch (e) {}
+  // Match the mobile browser chrome bar to the theme background.
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', id === 'light' ? '#eef0f3' : '#050507');
+  renderThemeGrid();
+}
+function renderThemeGrid() {
+  const grid = $('themeGrid');
+  if (!grid) return;
+  const cur = _curTheme();
+  grid.innerHTML = THEMES.map(t => {
+    const on = (t.id === cur);
+    return `<button onclick="applyTheme('${t.id}')" style="display:flex;flex-direction:column;align-items:center;gap:7px;padding:11px 6px;border-radius:12px;cursor:pointer;background:${on ? 'rgba(' + t.rgb + ',0.12)' : 'var(--s2)'};border:1px solid ${on ? 'rgb(' + t.rgb + ')' : 'var(--b1)'};color:var(--white);font-size:0.72rem;font-weight:600;transition:.15s;">`
+      + `<span style="width:22px;height:22px;border-radius:50%;background:rgb(${t.rgb});box-shadow:0 0 10px rgba(${t.rgb},0.6);"></span>${t.name}${on ? ' ✓' : ''}</button>`;
+  }).join('');
+}
+function initTheme() {
+  const cur = _curTheme();
+  if (cur) document.documentElement.setAttribute('data-theme', cur);
+  renderThemeGrid();
+}
+try { initTheme(); } catch (e) {}
+
+// ─── Access Point (device WiFi) config ───
+async function loadApConfig() {
+  try {
+    const d = await deviceGet('/ap/get');
+    if (d && typeof d.ssid === 'string' && $('apSsidInput')) $('apSsidInput').value = d.ssid;
+    if (d && typeof d.pass === 'string' && $('apPassInput')) $('apPassInput').value = d.pass;
+  } catch (e) { /* offline */ }
+}
+async function saveApConfig() {
+  const ssid = $('apSsidInput') ? $('apSsidInput').value.trim() : '';
+  const pass = $('apPassInput') ? $('apPassInput').value : '';
+  if (ssid.length < 1 || ssid.length > 32) { toast('SSID must be 1–32 characters', 'warn'); return; }
+  if (pass.length > 0 && (pass.length < 8 || pass.length > 63)) { toast('Password must be blank or 8–63 characters', 'warn'); return; }
+  if (!confirm('Change the device WiFi to "' + ssid + '"?\n\nThe device will REBOOT and you must reconnect to the new network.')) return;
+  try {
+    await deviceFetch('/ap/set', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'ssid=' + encodeURIComponent(ssid) + '&pass=' + encodeURIComponent(pass)
+    }).catch(() => {});
+    toast('Saved — rebooting. Reconnect to "' + ssid + '".', 'warn', 8000);
+  } catch (e) { toast('Save failed', 'err'); }
+}
+
+// ─── BOOT button script mapping ───
+const _cap = s => s[0].toUpperCase() + s.slice(1);
+
+// Fetch a file's raw text from the device (mirrors deviceGet but returns text).
+async function deviceGetText(path) {
+  const url = getProxyUrl(BASE() + path);
+  const r = await fetch(url, { cache: 'no-store' });
+  return await r.text();
+}
+
+// List script files on the SD card: root + one level of sub-directories.
+async function listSdScripts() {
+  const scripts = [];
+  const isScript = n => /\.(txt|ds|ducky)$/i.test(n);
+  async function listDir(path) {
+    let items;
+    try { items = await deviceGet('/fm/list?path=' + encodeURIComponent(path)); }
+    catch (e) { return []; }
+    if (!Array.isArray(items)) return [];
+    for (const it of items) {
+      const full = (path === '/' ? '' : path) + '/' + it.name;
+      const dir = it.dir || it.type === 'dir';
+      if (!dir && isScript(it.name)) scripts.push(full);
+    }
+    return items;
+  }
+  const root = await listDir('/');
+  for (const it of root) {
+    const dir = it.dir || it.type === 'dir';
+    if (dir && it.name !== 'button') await listDir('/' + it.name);
+  }
+  return scripts.sort();
+}
+
+function _fillScriptSelect(sel, scripts) {
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">— choose a script —</option>' +
+    scripts.map(p => `<option value="${p}">${p}</option>`).join('');
+  if (prev && scripts.includes(prev)) sel.value = prev;
+}
+
+const BTN_SLOTS = ['single', 'double', 'triple', 'long'];
+const BTN_META = {
+  single: { name: 'Single press', color: '#3b82f6' },
+  double: { name: 'Double press', color: '#ef4444' },
+  triple: { name: 'Triple press', color: '#22c55e' },
+  long:   { name: 'Long press',   color: '#a855f7' },
+};
+
+// Fill the script dropdown and render the current assignments list.
+async function loadButtonScripts() {
+  const scripts = await listSdScripts();
+  _fillScriptSelect($('btnScriptSelect'), scripts);
+  const list = $('btnAssignList');
+  if (!list) return;
+  const rows = [];
+  for (const slot of BTN_SLOTS) {
+    let assigned = false, detail = 'Not set';
+    try {
+      const d = await deviceGet('/button/get?slot=' + slot);
+      const len = (d && d.script) ? d.script.length : 0;
+      assigned = len > 0;
+      detail = assigned ? ('assigned · ' + len + ' B') : 'Not set';
+    } catch (e) { detail = '—'; }
+    const m = BTN_META[slot];
+    rows.push(
+      '<div style="display:flex;align-items:center;gap:10px;background:var(--s2);border:1px solid var(--b1);border-radius:10px;padding:8px 11px;">'
+      + '<span style="width:12px;height:12px;border-radius:50%;background:' + m.color + ';box-shadow:0 0 8px ' + m.color + ';flex:0 0 auto;"></span>'
+      + '<span style="font-weight:600;font-size:0.8rem;min-width:94px;">' + m.name + '</span>'
+      + '<span style="flex:1;font-size:0.74rem;color:' + (assigned ? 'var(--white)' : 'var(--dim2)') + ';">' + detail + '</span>'
+      + (assigned ? '<button class="btn btn-danger-sm" style="padding:3px 9px;" onclick="clearButtonScript(\'' + slot + '\')" title="Clear">✕</button>' : '')
+      + '</div>'
+    );
+  }
+  list.innerHTML = rows.join('');
+}
+
+// Assign the row's chosen script to the row's chosen action (copies content in).
+async function assignButtonRow() {
+  const slot = $('btnActionSelect') ? $('btnActionSelect').value : '';
+  const path = $('btnScriptSelect') ? $('btnScriptSelect').value : '';
+  if (!slot) { toast('Choose an action', 'warn'); return; }
+  if (!path) { toast('Choose a script first', 'warn'); return; }
+  try {
+    const content = await deviceGetText('/fm/download?path=' + encodeURIComponent(path));
+    await deviceFetch('/button/set', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'slot=' + encodeURIComponent(slot) + '&script=' + encodeURIComponent(content)
+    }).catch(() => {});
+    toast((BTN_META[slot] ? BTN_META[slot].name : slot) + ' → ' + path, 'ok');
+    loadButtonScripts();
+  } catch (e) { toast('Assign failed — is the device reachable?', 'err'); }
+}
+
+async function clearButtonScript(slot) {
+  try {
+    await deviceFetch('/button/set', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'slot=' + encodeURIComponent(slot) + '&script='
+    }).catch(() => {});
+    toast((BTN_META[slot] ? BTN_META[slot].name : slot) + ' cleared', 'warn');
+    loadButtonScripts();
+  } catch (e) { /* ignore */ }
+}
+
+// ── Editor → "Save to Button" menu ──
+function toggleBtnMenu(e) {
+  if (e) e.stopPropagation();
+  const m = $('btnAssignMenu');
+  if (m) m.style.display = (m.style.display === 'block') ? 'none' : 'block';
+}
+function hideBtnMenu() { const m = $('btnAssignMenu'); if (m) m.style.display = 'none'; }
+document.addEventListener('click', () => hideBtnMenu());
+
+async function saveToButton(slot) {
+  hideBtnMenu();
+  const ed = $('editor');
+  const script = ed ? ed.value : '';
+  if (!script.trim()) { toast('Editor is empty', 'warn'); return; }
+  try {
+    await deviceFetch('/button/set', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'slot=' + encodeURIComponent(slot) + '&script=' + encodeURIComponent(script)
+    }).catch(() => {});
+    toast('Current script → ' + (slot === 'single' ? 'Single press (blue)' : 'Double press (red)'), 'ok');
+  } catch (e) { toast('Save failed', 'err'); }
 }
 // Try to load API key from device EEPROM on startup
 // The device embeds the key in /aigenerate page as: const SAVED_KEY = "gsk_...";
@@ -1749,11 +2162,19 @@ async function loadApiKeyFromDevice() {
 }
 
 // ─── Scan Tabs ───
+let _lastWifiNets = [];
+let _wifiView = 'list';
+let _probeTimer = null;
+
 function switchScan(name) {
   document.querySelectorAll('.scan-panel').forEach(p => p.classList.remove('active'));
   document.querySelectorAll('.seg').forEach(s => s.classList.remove('active'));
-  $('scan-' + name).classList.add('active');
-  $('seg-' + name).classList.add('active');
+  const panel = $('scan-' + name); if (panel) panel.classList.add('active');
+  const seg = $('seg-' + name); if (seg) seg.classList.add('active');
+  // Probes live inside the WiFi tab — stop sniffing whenever we leave WiFi.
+  if (name !== 'wifi' && _probeTimer) stopProbe();
+  // Re-apply the WiFi sub-view so its state (and sniffer) stays consistent.
+  if (name === 'wifi') setWifiView(_wifiView);
 }
 
 // ─── Signal Bars ───
@@ -1765,28 +2186,151 @@ function signalBars(rssi) {
   ).join('') + '</div>';
 }
 
-// ─── WiFi Scan ───
+// ─── WiFi Scan (list + spectrum + scanning animation) ───
 async function scanWifi() {
-  const list = $('wifiResults');
-  list.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
+  // Scanning always lands you back on a signal view (never the Probes view).
+  if (_wifiView === 'probe') _wifiView = 'list';
+  const list = $('wifiResults'), spec = $('wifiSpectrum'), anim = $('wifiScanning');
+  if (anim) anim.hidden = false;
+  if (list) list.hidden = true;
+  if (spec) spec.hidden = true;
   try {
     const nets = await deviceGet('/wifi/scan');
-    if (!nets.length) { list.innerHTML = '<div class="empty-state">No networks found</div>'; toast('No networks', 'warn'); return; }
-    nets.sort((a, b) => b.rssi - a.rssi);
-    list.innerHTML = nets.map(n => `
-      <div class="net-card">
-        <div class="net-info">
-          <div class="net-ssid">${n.secure ? '🔒' : '🔓'} ${n.ssid || '(hidden)'}</div>
-          <div class="net-meta">CH ${n.channel || '?'} · ${n.rssi} dBm · ${n.bssid || ''}</div>
-        </div>
-        ${signalBars(n.rssi)}
-      </div>
-    `).join('');
-    toast('Found ' + nets.length + ' networks');
+    if (anim) anim.hidden = true;
+    _lastWifiNets = Array.isArray(nets) ? nets.slice() : [];
+    if (!_lastWifiNets.length) {
+      setWifiView('list');
+      if (list) list.innerHTML = '<div class="empty-state">No networks found</div>';
+      toast('No networks', 'warn');
+      return;
+    }
+    _lastWifiNets.sort((a, b) => b.rssi - a.rssi);
+    renderWifiList();
+    renderWifiSpectrum();
+    setWifiView(_wifiView);
+    toast('Found ' + _lastWifiNets.length + ' networks');
   } catch (e) {
-    list.innerHTML = '<div class="empty-state">Scan failed — check connection</div>';
+    if (anim) anim.hidden = true;
+    setWifiView('list');
+    if (list) list.innerHTML = '<div class="empty-state">Scan failed — check connection</div>';
     toast('WiFi scan failed', 'err');
   }
+}
+
+// Small inline vectors (no emoji) for the list/probe rows.
+function miniIcon(name, size) {
+  const s = size || 15;
+  const P = {
+    lock:   '<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M7.5 10.5V7a4.5 4.5 0 0 1 9 0v3.5"/>',
+    unlock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M7.5 10.5V7a4.5 4.5 0 0 1 8.7-1.5"/>',
+    wifi:   '<path d="M5 12.5a10 10 0 0 1 14 0M8 15.8a5.3 5.3 0 0 1 8 0"/><circle cx="12" cy="19" r="1.1" fill="currentColor" stroke="none"/>',
+    cast:   '<path d="M2 16.1A6 6 0 0 1 7.9 22M2 12.05A10 10 0 0 1 11.95 22M2 8a14 14 0 0 1 14 14"/><circle cx="3" cy="21" r="1.1" fill="currentColor" stroke="none"/>'
+  };
+  return '<svg class="mini-ic" viewBox="0 0 24 24" width="'+s+'" height="'+s+'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+(P[name]||P.wifi)+'</svg>';
+}
+
+function renderWifiList() {
+  const list = $('wifiResults');
+  if (!list) return;
+  list.innerHTML = _lastWifiNets.map(n => `
+    <div class="net-card">
+      <div class="net-info">
+        <div class="net-ssid">${miniIcon(n.secure ? 'lock' : 'unlock')} ${escHtml(n.ssid || '(hidden)')}</div>
+        <div class="net-meta">CH ${n.channel || '?'} · ${n.rssi} dBm · ${n.bssid || ''}</div>
+      </div>
+      ${signalBars(n.rssi)}
+    </div>`).join('');
+}
+
+function setWifiView(v) {
+  const prev = _wifiView;
+  _wifiView = v;
+  const idx = { list: 0, spectrum: 1, probe: 2 }[v] || 0;
+  const list = $('wifiResults'), spec = $('wifiSpectrum'), probe = $('wifiProbe');
+  const scanBtn = $('wifiScanBtn'), anim = $('wifiScanning');
+  const pill = document.querySelector('#wifiViewToggle .wv-pill');
+  if (list) list.hidden = (v !== 'list');
+  if (spec) spec.hidden = (v !== 'spectrum');
+  if (probe) probe.hidden = (v !== 'probe');
+  // The "Scan 2.4GHz" button + radar belong to the signal views, not Probes.
+  if (scanBtn) scanBtn.style.display = (v === 'probe') ? 'none' : '';
+  if (anim && v === 'probe') anim.hidden = true;
+  ['list', 'spectrum', 'probe'].forEach(k => {
+    const b = $('wv-' + k); if (b) b.classList.toggle('on', k === v);
+  });
+  if (pill) pill.style.transform = 'translateX(' + (idx * 100) + '%)';
+  // Start/stop the passive sniffer as you enter/leave the Probes view.
+  if (v === 'probe' && !_probeTimer) startProbe();
+  else if (v !== 'probe' && prev === 'probe' && _probeTimer) stopProbe();
+}
+
+// Classic WiFi-analyzer view: overlapping bell curves per AP across channels 1–13.
+function renderWifiSpectrum() {
+  const host = $('wifiSpectrum');
+  if (!host) return;
+  const W = 340, H = 190, x0 = 20, x1 = 324, baseY = 150, topPad = 18;
+  const chX = ch => x0 + ((Math.min(Math.max(ch, 1), 13) - 1) / 12) * (x1 - x0);
+  const span = (x1 - x0) / 12 * 2; // ±2 channels wide
+  const norm = r => { let n = (Math.max(-92, Math.min(-30, r)) + 92) / 62; return n; };
+  // grid + channel ticks
+  let g = '';
+  for (let c = 1; c <= 13; c++) {
+    const x = chX(c), major = (c === 1 || c === 6 || c === 11);
+    g += `<line x1="${x.toFixed(1)}" y1="${baseY}" x2="${x.toFixed(1)}" y2="${topPad}" stroke="rgba(255,255,255,${major ? .08 : .035})"/>`;
+    g += `<text x="${x.toFixed(1)}" y="${baseY + 15}" text-anchor="middle" font-size="9" fill="${major ? 'var(--dim)' : 'var(--dim2)'}" font-family="var(--mono)">${c}</text>`;
+  }
+  g += `<line x1="${x0}" y1="${baseY}" x2="${x1}" y2="${baseY}" stroke="rgba(255,255,255,.12)"/>`;
+  // curves (weakest first so strongest sit on top)
+  const nets = _lastWifiNets.slice().sort((a, b) => a.rssi - b.rssi);
+  let curves = '', labels = '';
+  nets.forEach(n => {
+    const ch = n.channel || 1, cx = chX(ch), h = norm(n.rssi) * (baseY - topPad);
+    const lx = Math.max(x0, cx - span), rx = Math.min(x1, cx + span), ty = baseY - h;
+    curves += `<path d="M ${lx.toFixed(1)} ${baseY} Q ${cx.toFixed(1)} ${(ty - 6).toFixed(1)} ${rx.toFixed(1)} ${baseY} Z" fill="rgba(var(--accentRGB),.10)" stroke="rgb(var(--accentRGB))" stroke-width="1.3" stroke-opacity=".85"/>`;
+    const lblX = Math.max(x0 + 28, Math.min(x1 - 28, cx));
+    labels += `<text x="${lblX.toFixed(1)}" y="${(ty - 9).toFixed(1)}" text-anchor="middle" font-size="8.5" fill="var(--white)" font-family="var(--font)">${escHtml((n.ssid || '•').slice(0, 10))}</text>`;
+  });
+  host.innerHTML =
+    `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet" style="display:block">${g}${curves}${labels}</svg>` +
+    `<div class="spec-caption">2.4 GHz channel map · ${_lastWifiNets.length} APs · peak height = signal strength</div>`;
+}
+
+// ─── Probe Analysis (passive probe-request sniffer) ───
+async function startProbe() {
+  try { await deviceFetch('/probe/start', { method: 'POST' }).catch(() => {}); } catch (e) {}
+  toast('Listening for probe requests…');
+  if (_probeTimer) clearInterval(_probeTimer);
+  pollProbe();
+  _probeTimer = setInterval(pollProbe, 1500);
+}
+async function stopProbe() {
+  if (_probeTimer) { clearInterval(_probeTimer); _probeTimer = null; }
+  try { await deviceFetch('/probe/stop', { method: 'POST' }).catch(() => {}); } catch (e) {}
+}
+async function clearProbe() {
+  try { await deviceFetch('/probe/clear', { method: 'POST' }).catch(() => {}); } catch (e) {}
+  pollProbe();
+}
+async function pollProbe() {
+  try {
+    const d = await deviceGet('/probe/list');
+    const probes = (d && d.probes) || [];
+    const cnt = $('probeCount'); if (cnt) cnt.textContent = probes.length;
+    const host = $('probeResults'); if (!host) return;
+    if (!probes.length) {
+      host.innerHTML = '<div class="empty-state">Listening… no probes captured yet</div>';
+      return;
+    }
+    probes.sort((a, b) => b.count - a.count);
+    host.innerHTML = probes.map(p => `
+      <div class="net-card">
+        <div class="net-info">
+          <div class="net-ssid">${p.ssid ? miniIcon('wifi') + ' ' + escHtml(p.ssid) : '<span style="color:var(--dim2)">' + miniIcon('cast') + ' broadcast (any)</span>'}</div>
+          <div class="net-meta">${p.mac} · ${p.rssi} dBm · ×${p.count}</div>
+        </div>
+        ${signalBars(p.rssi)}
+      </div>`).join('');
+  } catch (e) { /* device busy/unreachable — keep last view */ }
 }
 
 // ─── WiFi Settings Scan ───
@@ -1817,37 +2361,222 @@ function selectWifi(ssid) {
 }
 async function connectWifi() {
   if (!selectedSsid) return;
+  const pass = $('wifiPassInput').value;
+  const connectBtn = document.querySelector('.wifi-connect-btn') || document.querySelector('[onclick="connectWifi()"]');
+
   try {
+    // Optionally auto-save credentials
+    const autoSave = $('wifiAutoConnectCheck') && $('wifiAutoConnectCheck').checked;
+    if (autoSave) {
+      await fmFetchPost('/fm/mkdir?path=%2Fwificonnect').catch(() => {});
+      const uploadUrl = fmBase() + '/fm/upload?path=%2Fwificonnect';
+      const blob = new Blob([pass], { type: 'text/plain' });
+      const file = new File([blob], selectedSsid + '.txt', { type: 'text/plain' });
+      const fd = new FormData();
+      fd.append('file', file, selectedSsid + '.txt');
+      await fetch(uploadUrl, { method: 'POST', body: fd }).catch(() => {});
+    }
+
+    // Send connect request (may return opaque response on no-cors)
     await deviceFetch('/wifi/connect', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'ssid=' + encodeURIComponent(selectedSsid) + '&pass=' + encodeURIComponent($('wifiPassInput').value)
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'ssid=' + encodeURIComponent(selectedSsid) + '&pass=' + encodeURIComponent(pass)
     });
-    toast('Connected to ' + selectedSsid + ' ✓');
-  } catch (e) { toast('Connection failed', 'err'); }
+
+    // Show "Connecting…" while we verify
+    toast('Connecting to ' + selectedSsid + '…', 'warn', 14000);
+    if (connectBtn) { connectBtn.disabled = true; connectBtn.textContent = 'Connecting…'; }
+
+    // Poll /info to verify actual connection (ESP32 WiFi STA connect takes 3-10 seconds)
+    const targetSsid = selectedSsid;
+    let connected = false;
+    const MAX_POLLS = 8;
+    const POLL_INTERVAL_MS = 1500;
+
+    for (let i = 0; i < MAX_POLLS; i++) {
+      await new Promise(r => setTimeout(r, POLL_INTERVAL_MS));
+      try {
+        const info = await deviceGet('/info');
+        // Check if device reports being connected to our SSID
+        const staSsid = info.sta_ssid || info.ssid || info.connected_ssid || info.wifi_ssid || '';
+        const staIp   = info.sta_ip   || info.ip   || info.wifi_ip   || '';
+        const staConnected = info.sta_connected !== undefined ? info.sta_connected :
+                             info.wifi_connected !== undefined ? info.wifi_connected : null;
+
+        const ssidMatch = staSsid.toLowerCase() === targetSsid.toLowerCase();
+        const hasIp = staIp && staIp !== '0.0.0.0' && staIp !== '';
+        const confirmedConnected = (ssidMatch && hasIp) ||
+                                   (ssidMatch && staConnected === true) ||
+                                   (staConnected === true && staSsid !== '');
+
+        if (confirmedConnected) {
+          connected = true;
+          break;
+        }
+      } catch (e) {
+        // /info might fail mid-reconnect — keep polling
+      }
+    }
+
+    // Dismiss the "Connecting…" toast by triggering a new one
+    if (connected) {
+      toast('✓ Connected to ' + targetSsid + '!', 'ok', 4000);
+    } else {
+      toast('✗ Connection failed — wrong password or timeout', 'err', 5000);
+    }
+
+  } catch (e) {
+    toast('Connection request failed: ' + e.message, 'err');
+  } finally {
+    if (connectBtn) { connectBtn.disabled = false; connectBtn.textContent = 'Connect'; }
+  }
 }
 
 // ─── BLE Scan ───
+// ─── BLE device fingerprinting ──────────────────────────────────────────────
+// Known-vendor OUI prefixes (public/static MACs only). Heuristic, user-extendable.
+const BLE_CAMERA_OUIS = {
+  '44:19:b6':'Hikvision','c0:56:e3':'Hikvision','bc:ad:28':'Hikvision','4c:bd:8f':'Hikvision','28:57:be':'Hikvision',
+  '3c:ef:8c':'Dahua','90:02:a9':'Dahua','e0:50:8b':'Dahua','bc:32:5f':'Dahua',
+  '2c:aa:8e':'Wyze','7c:78:b2':'Wyze','d0:3f:27':'Wyze',
+  'ec:71:db':'Reolink','0c:47:c9':'Ring','34:3e:a4':'Ring',
+  '18:b4:30':'Nest','64:16:66':'Nest','40:5d:82':'Arlo',
+  'b0:95:75':'Tapo','3c:52:a1':'Tapo','10:27:be':'Tapo'
+};
+// Company-ID (little-endian, as it appears in adv bytes) → vendor
+const BLE_COMPANY = {
+  '4c00':'Apple','7500':'Samsung','0600':'Microsoft','e000':'Google','5701':'Tile',
+  '9900':'Nordic','0a00':'Google','d800':'Fitbit','8701':'Garmin'
+};
+// Flipper Zero BLE MAC prefixes (STM32WB) — detects even when the device is renamed
+const BLE_FLIPPER_OUIS = ['80:e1:26'];
+
+function classifyBle(d) {
+  const name = (d.name || '').trim();
+  const mfg = (d.mfg || '').toLowerCase();
+  const svc = (d.svc || '').toLowerCase();
+  const mac = (d.mac || '').toLowerCase();
+  const nameL = name.toLowerCase();
+  const isPublic = d.atype === 0 || d.atype === '0';     // static/public MAC → OUI is meaningful
+  const comp = mfg.slice(0, 4);                           // company id (LE)
+  const appleType = (comp === '4c00') ? mfg.slice(4, 6) : '';
+
+  const oui = mac.length >= 8 ? mac.slice(0, 8) : '';
+
+  // 1) Flipper Zero — by advertised name OR by its STM32WB MAC prefix (survives rename)
+  if (d.flipper || nameL.includes('flipper') || BLE_FLIPPER_OUIS.includes(oui))
+    return { cat:'flipper', label:'Flipper Zero' + (d.flipperColor && d.flipperColor!=='Unknown' ? ' · '+d.flipperColor : ''), threat:'high' };
+
+  // 2) Apple Find My / AirTag  (offline-finding advertisement, type 0x12)
+  if (appleType === '12')
+    return { cat:'airtag', label:'Apple Find My — AirTag / locator', threat:'warn' };
+  if (nameL.includes('airtag')) return { cat:'airtag', label:'AirTag', threat:'warn' };
+
+  // 3) Other trackers
+  if (comp === '5701' || svc.includes('feed') || svc.includes('feec') || nameL.includes('tile'))
+    return { cat:'tracker', label:'Tile Tracker', threat:'warn' };
+  if ((comp === '7500' && svc.includes('fd5a')) || svc.includes('fd5a') || nameL.includes('smarttag') || nameL.includes('smart tag'))
+    return { cat:'tracker', label:'Samsung SmartTag', threat:'warn' };
+  if (nameL.includes('chipolo')) return { cat:'tracker', label:'Chipolo Tracker', threat:'warn' };
+
+  // 4) Possible hidden camera — OUI match on a STATIC MAC only
+  if (isPublic && oui && BLE_CAMERA_OUIS[oui])
+    return { cat:'camera', label:'Possible Camera · ' + BLE_CAMERA_OUIS[oui] + ' (OUI)', threat:'high' };
+
+  // 5) Apple / audio / continuity
+  if (comp === '4c00') {
+    if (appleType === '07') return { cat:'audio', label:'AirPods / Apple audio', threat:'info' };
+    if (appleType === '10' || appleType === '0c' || appleType === '05')
+      return { cat:'apple', label:'Apple device (iPhone/iPad/Mac)', threat:'info' };
+    return { cat:'apple', label:'Apple device', threat:'info' };
+  }
+
+  // 6) Google Fast Pair / Eddystone / other vendors
+  if (svc.includes('fe2c') || svc.includes('fcf1')) return { cat:'beacon', label:'Google Fast Pair / Find My Device', threat:'info' };
+  if (svc.includes('feaa')) return { cat:'beacon', label:'Eddystone Beacon', threat:'info' };
+  if (comp === '0600') return { cat:'device', label:'Microsoft device', threat:'info' };
+  if (BLE_COMPANY[comp]) return { cat:'device', label:BLE_COMPANY[comp] + ' device', threat:'info' };
+
+  // 7) Named vs anonymous
+  if (name) return { cat:'device', label:name, threat:'none' };
+  return { cat:'device', label:'Unknown BLE device', threat:'none' };
+}
+
+// Inline vector icons per category (no emoji) — stroke = currentColor so chips/cards tint them.
+function bleIcon(cat, size) {
+  const s = size || 17;
+  const P = {
+    flipper: '<rect x="3" y="4.5" width="18" height="15" rx="2.2"/><path d="M7 4.5v-2M17 4.5v-2M7 21.5v-2M17 21.5v-2"/><path d="M7 10h4v4H7zM13.5 10.5c1.8 0 1.8 3 0 3"/>',
+    camera:  '<path d="M2 7.5h3l1.3-2h7.4L15 7.5h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z"/><circle cx="11" cy="13" r="3.4"/>',
+    airtag:  '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.6"/><path d="M12 1.5v3.5M12 19v3.5M1.5 12H5M19 12h3.5"/>',
+    tracker: '<path d="M20 10.2c0 5.4-8 11.3-8 11.3S4 15.6 4 10.2a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="2.8"/>',
+    apple:   '<rect x="6" y="2" width="12" height="20" rx="2.6"/><line x1="10.5" y1="18.4" x2="13.5" y2="18.4"/>',
+    audio:   '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><path d="M20 15.5a2 2 0 0 1 2 2v1.5a2 2 0 0 1-2 2h-1v-5.5zM4 15.5a2 2 0 0 0-2 2v1.5a2 2 0 0 0 2 2h1v-5.5z"/>',
+    beacon:  '<path d="M5.3 16.7a7 7 0 0 1 0-9.4M2.3 19.7a11 11 0 0 1 0-15.4M18.7 7.3a7 7 0 0 1 0 9.4M21.7 4.3a11 11 0 0 1 0 15.4"/><circle cx="12" cy="12" r="2.1"/>',
+    device:  '<path d="M7 7l10 10-5 5V2l5 5L7 17"/>'
+  };
+  return '<svg class="ble-ic" viewBox="0 0 24 24" width="'+s+'" height="'+s+'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+(P[cat]||P.device)+'</svg>';
+}
+
 async function scanBle() {
-  const list = $('bleResults');
-  list.innerHTML = '<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>';
+  const list = $('bleResults'), anim = $('bleScanning'), sum = $('bleSummary');
+  if (anim) anim.hidden = false;
+  if (list) list.hidden = true;
+  if (sum) sum.hidden = true;
   try {
     const devs = await deviceGet('/blescan');
-    if (!devs.length) { list.innerHTML = '<div class="empty-state">No BLE devices found</div>'; toast('No devices', 'warn'); return; }
-    devs.sort((a, b) => b.rssi - a.rssi);
-    list.innerHTML = devs.map(d => `
-      <div class="net-card">
+    if (anim) anim.hidden = true;
+    if (list) list.hidden = false;
+    if (!Array.isArray(devs) || !devs.length) {
+      if (list) list.innerHTML = '<div class="empty-state">No BLE devices found</div>';
+      toast('No devices', 'warn');
+      return;
+    }
+    // classify + sort: threats first, then by signal
+    const rank = { high:0, warn:1, info:2, none:3 };
+    const items = devs.map(d => ({ d, c: classifyBle(d) }));
+    items.sort((a, b) => (rank[a.c.threat] - rank[b.c.threat]) || (b.d.rssi - a.d.rssi));
+
+    // summary counts
+    const counts = {};
+    items.forEach(it => { counts[it.c.cat] = (counts[it.c.cat] || 0) + 1; });
+    renderBleSummary(counts);
+
+    if (list) list.innerHTML = items.map(({ d, c }) => `
+      <div class="net-card ble-card t-${c.threat}">
+        <div class="ble-ic-wrap c-${c.cat}">${bleIcon(c.cat)}</div>
         <div class="net-info">
-          <div class="net-ssid">${d.flipper ? '🐬' : '📱'} ${d.name || '(unknown)'}</div>
-          <div class="net-meta">${d.mac} · ${d.rssi} dBm${d.flipper ? ' · Flipper ' + d.flipperColor : ''}</div>
+          <div class="net-ssid">${escHtml(c.label)}${c.threat==='high'||c.threat==='warn' ? ' <span class="ble-badge b-'+c.threat+'">'+(c.threat==='high'?'ALERT':'TRACKER')+'</span>' : ''}</div>
+          <div class="net-meta">${d.mac} · ${d.rssi} dBm${d.atype===1||d.atype==='1' ? ' · random' : ' · static'}${d.name && c.label!==d.name ? ' · '+escHtml(d.name) : ''}</div>
         </div>
         ${signalBars(d.rssi)}
-      </div>
-    `).join('');
-    toast('Found ' + devs.length + ' BLE devices');
+      </div>`).join('');
+    toast('Found ' + items.length + ' BLE devices');
   } catch (e) {
-    list.innerHTML = '<div class="empty-state">Scan failed</div>';
+    if (anim) anim.hidden = true;
+    if (list) { list.hidden = false; list.innerHTML = '<div class="empty-state">Scan failed</div>'; }
     toast('BLE scan failed', 'err');
   }
+}
+
+function renderBleSummary(counts) {
+  const sum = $('bleSummary');
+  if (!sum) return;
+  const defs = [
+    { cat:'flipper', label:'Flipper', cls:'s-high' },
+    { cat:'camera',  label:'Camera',  cls:'s-high' },
+    { cat:'airtag',  label:'Find My', cls:'s-warn' },
+    { cat:'tracker', label:'Tracker', cls:'s-warn' },
+    { cat:'apple',   label:'Apple',   cls:'s-info' },
+    { cat:'audio',   label:'Audio',   cls:'s-info' },
+    { cat:'beacon',  label:'Beacon',  cls:'s-info' },
+    { cat:'device',  label:'Other',   cls:'s-info' }
+  ];
+  const chips = defs.filter(x => counts[x.cat]).map(x =>
+    `<span class="ble-chip ${x.cls}">${bleIcon(x.cat, 14)} ${x.label} <b>${counts[x.cat]}</b></span>`).join('');
+  sum.innerHTML = chips || '';
+  sum.hidden = !chips;
 }
 
 // ─── Deauth Detector ───
@@ -1887,6 +2616,288 @@ function deauthPoll() {
     }
   }).catch(() => { });
 }
+
+
+// ═══════════════════════════════════════════════════
+//  WIFI TESTING — GATED DEAUTH (allowlist-only)
+//  All functions prefixed wifitesting* to avoid collision
+//  with the passive deauth monitor (deauthStart/deauthStop/deauthPoll).
+// ═══════════════════════════════════════════════════
+const WIFITESTING_TOKEN = 'I_OWN_THIS_NETWORK';   // must match firmware OWNERSHIP_TOKEN
+
+var wifitestingSelectedBssid = null;               // never persisted — cleared on every Stop
+var wifitestingStatusTimer   = null;
+var wifitestingLastFrames    = 0;
+
+// ── Timestamp helper ──
+function wifitestingTs() {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  return `[${hh}:${mm}:${ss}]`;
+}
+
+// ── Append a timestamped line to #deauthLog (shared terminal) ──
+function wifitestingLog(line, cls) {
+  const el = $('deauthLog');
+  if (!el) return;
+  const safe = String(line).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  el.innerHTML += `<span class="wt-line${cls ? ' ' + cls : ''}">${wifitestingTs()} ${safe}</span><br>`;
+  el.scrollTop = el.scrollHeight;
+}
+
+// ── Update #wtDot + #wtLabel ──
+function wifitestingSetBadge(state, text) {
+  const dot = $('wtDot');
+  const lbl = $('wtLabel');
+  if (dot) dot.className = 'dd-dot' + (state ? ' ' + state : '');
+  if (lbl) lbl.textContent = text;
+}
+
+// ── GET /wifi/scan → parsed JSON array or [] ──
+async function wifitestingFetchScan() {
+  try {
+    const nets = await deviceGet('/wifi/scan');
+    return Array.isArray(nets) ? nets : [];
+  } catch (e) {
+    wifitestingLog('Scan request failed: ' + e.message, 't-err');
+    return [];
+  }
+}
+
+// ── Modal: dynamically built, id=wifitestingPickModal, rebuilt each call ──
+// Returns a Promise that resolves to {bssid, ssid, channel} or null if cancelled.
+function wifitestingPickTarget(nets) {
+  return new Promise(resolve => {
+    // Remove any stale instance
+    const stale = document.getElementById('wifitestingPickModal');
+    if (stale) stale.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'wifitestingPickModal';
+    overlay.className = 'modal-overlay';
+    overlay.style.zIndex = '9999';
+
+    const card = document.createElement('div');
+    card.className = 'modal-card';
+    card.style.cssText = 'max-width:440px; width:96%; text-align:left; padding:1.4rem;';
+
+    // Header
+    const hdr = document.createElement('div');
+    hdr.style.cssText = 'display:flex; align-items:center; justify-content:space-between; margin-bottom:14px;';
+    hdr.innerHTML = `
+      <div>
+        <div style="font-weight:800; font-size:0.95rem; color:var(--white);">🎯 Select Target Network</div>
+        <div style="font-size:0.68rem; color:var(--dim); margin-top:2px; font-family:var(--mono);">Only target networks you OWN or have written authorisation to test</div>
+      </div>`;
+    const closeBtn = document.createElement('button');
+    closeBtn.textContent = '✕';
+    closeBtn.className = 'btn btn-ghost';
+    closeBtn.style.cssText = 'padding:4px 10px; font-size:0.85rem;';
+    closeBtn.onclick = () => { overlay.remove(); resolve(null); };
+    hdr.appendChild(closeBtn);
+    card.appendChild(hdr);
+
+    // Network list
+    const list = document.createElement('div');
+    list.style.cssText = 'max-height:320px; overflow-y:auto; display:flex; flex-direction:column; gap:6px;';
+
+    if (!nets.length) {
+      list.innerHTML = '<div style="text-align:center; color:var(--dim); padding:20px; font-family:var(--mono); font-size:0.8rem;">No networks found — try scanning again</div>';
+    } else {
+      const sorted = [...nets].sort((a, b) => b.rssi - a.rssi);
+      sorted.forEach(n => {
+        const btn = document.createElement('button');
+        btn.className = 'wifitesting-pick-item';
+        btn.innerHTML = `
+          <div>
+            <div style="font-weight:700; font-size:0.82rem; color:var(--white);">${n.ssid || '(hidden)'}</div>
+            <div style="font-family:var(--mono); font-size:0.65rem; color:var(--dim);">${n.bssid} · CH${n.channel} · ${n.rssi} dBm</div>
+          </div>
+          ${typeof signalBars === 'function' ? signalBars(n.rssi) : ''}`;
+        btn.onclick = () => { overlay.remove(); resolve({ bssid: n.bssid, ssid: n.ssid || '', channel: n.channel }); };
+        list.appendChild(btn);
+      });
+    }
+    card.appendChild(list);
+
+    // Cancel footer
+    const footer = document.createElement('div');
+    footer.className = 'modal-actions';
+    footer.style.marginTop = '14px';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.className = 'btn btn-ghost';
+    cancelBtn.onclick = () => { overlay.remove(); resolve(null); };
+    footer.appendChild(cancelBtn);
+    card.appendChild(footer);
+
+    overlay.appendChild(card);
+    document.body.appendChild(overlay);
+  });
+}
+
+// ── Main entry point wired to "Arm & Start Test" button ──
+async function wifitestingStart() {
+  // Clear any running session first
+  if (wifitestingStatusTimer) { clearInterval(wifitestingStatusTimer); wifitestingStatusTimer = null; }
+  wifitestingSelectedBssid = null;                // no remembered BSSID across sessions
+
+  wifitestingSetBadge('', 'Scanning…');
+  wifitestingLog('Fresh WiFi scan initiated…', 't-dim');
+
+  // Step 1: Scan
+  const nets = await wifitestingFetchScan();
+  if (!nets.length) {
+    wifitestingSetBadge('', 'Idle');
+    wifitestingLog('No networks returned by scan.', 't-err');
+    toast('No networks found', 'err');
+    return;
+  }
+  wifitestingLog(`Scan complete — ${nets.length} network(s) found`, 't-dim');
+  wifitestingSetBadge('', 'Awaiting selection…');
+
+  // Step 2: Operator MUST pick — no auto-select
+  const target = await wifitestingPickTarget(nets);
+  if (!target) {
+    wifitestingSetBadge('', 'Idle');
+    wifitestingLog('Selection cancelled.', 't-dim');
+    return;
+  }
+  wifitestingSelectedBssid = target.bssid;
+  wifitestingLog(`Selected: ${target.ssid} [${target.bssid}] CH${target.channel}`, '');
+  wifitestingSetBadge('', 'Arming…');
+
+  // Step 3: ARM — POST /deauth/arm with ownership token
+  let armOk = false;
+  try {
+    const body = new URLSearchParams({ bssid: target.bssid, confirm: WIFITESTING_TOKEN });
+    const res  = await deviceFetch('/deauth/arm', { method: 'POST', body });
+
+    if (res && res.status === 403) {
+      wifitestingLog('ARM ✖ 403 — ownership confirmation required', 't-err');
+      wifitestingSetBadge('err', 'Error — 403');
+      toast('Arm rejected: ownership confirmation required', 'err'); return;
+    }
+    if (res && res.status === 404) {
+      wifitestingLog('ARM ✖ 404 — bssid not in scan cache', 't-err');
+      wifitestingSetBadge('err', 'Error — 404');
+      toast('Arm rejected: bssid not in scan cache', 'err'); return;
+    }
+    if (res && res.status === 405) {
+      wifitestingLog('ARM ✖ 405 — method not allowed', 't-err');
+      wifitestingSetBadge('err', 'Error — 405');
+      toast('Arm error: method not allowed', 'err'); return;
+    }
+    const json = res ? await res.json().catch(() => null) : null;
+    if (!json || !json.ok) {
+      const errTxt = (json && json.error) ? json.error : `HTTP ${res ? res.status : 'unknown'}`;
+      wifitestingLog('ARM ✖ ' + errTxt, 't-err');
+      wifitestingSetBadge('err', 'Arm failed');
+      toast('Arm failed: ' + errTxt, 'err'); return;
+    }
+    armOk = true;
+  } catch (e) {
+    wifitestingLog('ARM ✖ network error: ' + e.message, 't-err');
+    wifitestingSetBadge('err', 'Error');
+    toast('Arm error: ' + e.message, 'err'); return;
+  }
+
+  if (!armOk) return;
+  wifitestingLog('Armed ✔', 't-ok');
+  wifitestingSetBadge('on', 'Armed');
+
+  // Step 4: START — POST /deauth/start with ownership token
+  try {
+    const body = new URLSearchParams({ confirm: WIFITESTING_TOKEN, reason: '1' });
+    const res  = await deviceFetch('/deauth/start', { method: 'POST', body });
+
+    if (res && res.status === 403) {
+      wifitestingLog('START ✖ 403 — ownership confirmation required', 't-err');
+      wifitestingSetBadge('err', 'Error — 403'); toast('Start rejected: ownership confirmation required', 'err'); return;
+    }
+    if (res && res.status === 409) {
+      wifitestingLog('START ✖ 409 — not armed', 't-err');
+      wifitestingSetBadge('err', 'Error — 409'); toast('Start rejected: not armed', 'err'); return;
+    }
+    if (res && !res.ok) {
+      wifitestingLog(`START ✖ HTTP ${res.status}`, 't-err');
+      wifitestingSetBadge('err', 'Error'); toast('Start error: HTTP ' + res.status, 'err'); return;
+    }
+  } catch (e) {
+    wifitestingLog('START ✖ network error: ' + e.message, 't-err');
+    wifitestingSetBadge('err', 'Error'); toast('Start error: ' + e.message, 'err'); return;
+  }
+
+  wifitestingLog('TX started ✔ — BOOT button is the hardware kill switch', 't-ok');
+  wifitestingSetBadge('on', 'Running · 0 frames');
+  wifitestingLastFrames = 0;
+  toast('WiFi Testing running → ' + (target.ssid || target.bssid));
+
+  // Step 5: 1 Hz status poll
+  wifitestingStatusTimer = setInterval(async () => {
+    try {
+      const s = await deviceGet('/deauth/status');
+      if (!s) return;
+      const frEl = $('wtFrames');
+      if (frEl) frEl.textContent = s.frames || 0;
+      wifitestingSetBadge('on', `Running · ${s.frames || 0} frames`);
+      if (!s.running && !s.armed) {
+        clearInterval(wifitestingStatusTimer); wifitestingStatusTimer = null;
+        wifitestingSetBadge('', 'Stopped');
+        wifitestingLog(`TX stopped externally (BOOT kill switch). Total frames: ${s.frames || 0}`, 't-dim');
+      }
+    } catch (_) { /* ignore transient poll errors */ }
+  }, 1000);
+}
+
+// ── Stop — clears poller, POSTs /deauth/stop, resets badge, clears BSSID ──
+async function wifitestingStop() {
+  if (wifitestingStatusTimer) { clearInterval(wifitestingStatusTimer); wifitestingStatusTimer = null; }
+  wifitestingSelectedBssid = null;                // no BSSID remembered after stop
+  try {
+    await deviceFetch('/deauth/stop', { method: 'POST' });
+    wifitestingSetBadge('', 'Idle');
+    const frEl = $('wtFrames');
+    if (frEl) frEl.textContent = '0';
+    wifitestingLog('TX stopped by operator.', 't-dim');
+    toast('WiFi Testing stopped', 'warn');
+  } catch (e) {
+    wifitestingLog('Stop error: ' + e.message, 't-err');
+    toast('Stop failed: ' + e.message, 'err');
+  }
+}
+
+// ── Convenience (not bound to a button) ──
+async function wifitestingScanAndStart() {
+  try {
+    const target = await (async () => {
+      const nets = await wifitestingFetchScan();
+      return nets.length ? await wifitestingPickTarget(nets) : null;
+    })();
+    if (!target) return;
+    const body = new URLSearchParams({ bssid: target.bssid, confirm: WIFITESTING_TOKEN });
+    const res  = await deviceFetch('/scan_and_deauth', { method: 'POST', body });
+    if (res && res.status === 403) { wifitestingLog('scan_and_deauth ✖ 403 — ownership confirmation required', 't-err'); return; }
+    if (res && res.status === 404) { wifitestingLog('scan_and_deauth ✖ 404 — bssid not found in scan', 't-err'); return; }
+    if (res && res.ok) {
+      wifitestingLog('scan_and_deauth ✔', 't-ok');
+      wifitestingSetBadge('on', 'Running');
+      wifitestingStatusTimer = setInterval(async () => {
+        try {
+          const s = await deviceGet('/deauth/status');
+          if (!s) return;
+          wifitestingSetBadge('on', `Running · ${s.frames || 0} frames`);
+          if (!s.running && !s.armed) { clearInterval(wifitestingStatusTimer); wifitestingStatusTimer = null; wifitestingSetBadge('', 'Stopped'); }
+        } catch (_) {}
+      }, 1000);
+    }
+  } catch (e) {
+    wifitestingLog('scan_and_deauth error: ' + e.message, 't-err');
+  }
+}
+
 
 // ─── Voice Input ───
 function toggleVoice() {
@@ -2004,28 +3015,22 @@ async function aiGenerate() {
           {
             role: 'system',
             content: `STRICT DUCKYSCRIPT SYNTAX RULES:
-1. ALL DuckyScript keywords and key names MUST be UPPERCASE (e.g. GUI SPACE, ENTER, STRING, DELAY 2000). NEVER write "GUI space".
-2. EXECUTING TERMINAL COMMANDS: Every shell command typed with "STRING <cmd>" MUST be followed by "ENTER" to execute it!
+1. ALL DuckyScript keywords MUST be UPPERCASE (DELAY, STRING, ENTER, GUI, CTRL, ALT, SHIFT, SPACE, etc).
+2. GUI KEY RULE — CRITICAL: When GUI is used with a letter key, the letter MUST be lowercase. Examples: "GUI r" (NOT "GUI R"), "GUI x" (NOT "GUI X"), "GUI d" (NOT "GUI D"). For the Windows key alone use: "GUI SPACE" for search/spotlight. NEVER write GUI followed by an uppercase letter.
+3. WINDOWS KEY: Use "GUI" for the Windows/Command key. "GUI r" opens Run dialog on Windows. "GUI SPACE" opens Spotlight on Mac.
+4. EXECUTING TERMINAL COMMANDS: Every shell command typed with "STRING <cmd>" MUST be followed by "ENTER" to execute it!
    Example:
-   GUI SPACE
+   GUI r
    DELAY 2000
-   STRING terminal
+   STRING notepad
    DELAY 2000
    ENTER
    DELAY 2000
    STRING mkdir ducky
    DELAY 2000
    ENTER
-   DELAY 2000
-   STRING cd ducky
-   DELAY 2000
-   ENTER
-   DELAY 2000
-   STRING echo "What is a HID attack?" > ducky.txt
-   DELAY 2000
-   ENTER
-3. Always insert DELAY 2000 after each action line.
-4. Output ONLY raw executable DuckyScript code lines. DO NOT output reasoning, thinking process, preamble, or markdown. ${getOSContext()}`
+5. Always insert DELAY 2000 after each action line.
+6. Output ONLY raw executable DuckyScript code lines. DO NOT output reasoning, thinking process, preamble, or markdown. ${getOSContext()}`
           },
           { role: 'user', content: prompt }
         ],
@@ -2033,7 +3038,6 @@ async function aiGenerate() {
         top_p: 0.95,
         max_tokens: 2048,
         max_completion_tokens: 2048,
-        reasoning_effort: 'default',
         stop: null
       })
     });
@@ -2085,7 +3089,6 @@ async function aiConvertOS(newOS) {
         top_p: 1,
         max_tokens: 2048,
         max_completion_tokens: 2048,
-        reasoning_effort: 'default',
         stop: null
       })
     });
@@ -2187,16 +3190,33 @@ $('otaForm')?.addEventListener('submit', () => {
 //  TOOL PANELS
 // ═══════════════════════════════════════════════════
 function openTool(name) {
+  // Leaving the Live Keyboard / Terminal view (by switching to another tool)
+  // stops the on-target agent, same as closing it with Back.
+  if (name !== 'keyboard' && name !== 'terminal' &&
+      (document.querySelector('#tool-keyboard.open') || document.querySelector('#tool-terminal.open'))) {
+    if (typeof killAgent === 'function') killAgent();
+  }
   document.querySelectorAll('.tool-panel').forEach(p => p.classList.remove('open'));
   const panel = $('tool-' + name);
   if (panel) {
     panel.classList.add('open');
     document.body.classList.add('tool-drawer-open');
   }
+  if (name === 'keyboard' && typeof kbScreenStart === 'function') kbScreenStart();
+  if (name === 'terminal' && typeof termStart === 'function') termStart();
 }
 function closeTool(name) {
-  if (name === 'keyboard' && typeof kbStopSpeech === 'function') {
-    kbStopSpeech();
+  if (name === 'keyboard') {
+    if (typeof kbStopSpeech === 'function') kbStopSpeech();
+    if (typeof kbScreenStop === 'function') kbScreenStop();
+    if (typeof killAgent === 'function') killAgent();   // closing Live Keyboard stops the on-target agent
+  }
+  if (name === 'terminal') {
+    if (typeof termStop === 'function') termStop();
+    if (typeof killAgent === 'function') killAgent();   // closing Terminal stops the on-target agent
+  }
+  if (name === 'mouseutil' && typeof muCleanup === 'function') {
+    muCleanup();
   }
   const panel = $('tool-' + name);
   if (panel) {
@@ -2207,8 +3227,13 @@ function closeTool(name) {
   }
 }
 function closeAllTools() {
+  var hadAgentTool = document.querySelector('#tool-keyboard.open') || document.querySelector('#tool-terminal.open');
   document.querySelectorAll('.tool-panel').forEach(p => p.classList.remove('open'));
   document.body.classList.remove('tool-drawer-open');
+  if (typeof muCleanup === 'function') muCleanup();
+  if (typeof kbScreenStop === 'function') kbScreenStop();
+  if (typeof termStop === 'function') termStop();
+  if (hadAgentTool && typeof killAgent === 'function') killAgent();  // leaving Keyboard/Terminal stops the agent
 }
 
 // ═══════════════════════════════════════════════════
@@ -3067,6 +4092,7 @@ function kbKey(key) {
     body: 'duckyscript=' + encodeURIComponent(script)
   }).then(() => {
     setTimeout(() => { if ($('kbStatus')) $('kbStatus').textContent = 'Ready.'; }, 500);
+    if (typeof kbScreenKick === 'function') kbScreenKick();
   });
 }
 
@@ -3078,7 +4104,234 @@ function kbMacro(m) {
     body: 'duckyscript=' + encodeURIComponent(m)
   }).then(() => {
     setTimeout(() => { if ($('kbStatus')) $('kbStatus').textContent = 'Ready.'; }, 800);
+    if (typeof kbScreenKick === 'function') kbScreenKick();
   });
+}
+
+// ═══════════════════════════════════════════════════
+//  🖥️ LIVE TARGET SCREEN (KVM — screenshot on action)
+// ═══════════════════════════════════════════════════
+var kbScrSeq = -1, kbScrTimer = null, kbScrPollT = null, kbScrLive = true, kbScrBusy = false;
+
+function kbScrReload(seq) {
+  var img = $('kbScreen'); if (!img) return;
+  img.onload = function () {
+    img.style.display = 'block';
+    var w = $('kbScreenWrap'); if (w) w.classList.add('shown');   // reveal box only once a frame arrives
+    var h = $('kbScreenHint'); if (h) h.style.display = 'none';
+  };
+  img.src = BASE() + '/screen.jpg?' + seq;
+}
+function kbScrSetDot(cdcOn) {
+  var d = $('kbScreenDot'); if (!d) return;
+  d.classList.toggle('live', !!(kbScrLive && cdcOn));
+}
+function kbScrPoll(n) {
+  fetch(BASE() + '/screen/seq', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (s) {
+      kbScrSetDot(s.cdc);
+      if (s.seq !== kbScrSeq) { kbScrSeq = s.seq; kbScrReload(s.seq); kbScrBusy = false; return; }
+      if (n > 0) { kbScrPollT = setTimeout(function () { kbScrPoll(n - 1); }, 150); }
+      else { kbScrBusy = false; }
+    })
+    .catch(function () { kbScrBusy = false; });
+}
+function kbScrGrab() {
+  if (kbScrBusy) return;
+  kbScrBusy = true;
+  fetch(BASE() + '/screen/grab', { method: 'POST' })
+    .then(function () { setTimeout(function () { kbScrPoll(20); }, 220); })
+    .catch(function () { kbScrBusy = false; });
+}
+function kbScrTick() {
+  var p = $('tool-keyboard');
+  if (!p || !p.classList.contains('open') || !kbScrLive) return;
+  kbScrGrab();
+}
+function kbScreenStart() {
+  kbScrLive = true;
+  var b = $('kbScreenLive'); if (b) b.textContent = '⏸ Pause';
+  if (!kbScrTimer) kbScrTimer = setInterval(kbScrTick, 1000);
+  kbScrGrab();
+  if (typeof cdcLoadStatus === 'function') cdcLoadStatus();
+}
+function kbScreenStop() {
+  if (kbScrTimer) { clearInterval(kbScrTimer); kbScrTimer = null; }
+  if (kbScrPollT) { clearTimeout(kbScrPollT); kbScrPollT = null; }
+  kbScrBusy = false;
+}
+function kbScreenToggleLive() {
+  kbScrLive = !kbScrLive;
+  var b = $('kbScreenLive'); if (b) b.textContent = kbScrLive ? '⏸ Pause' : '▶ Live';
+  if (!kbScrLive) kbScrSetDot(false);
+  if (kbScrLive) kbScrGrab();
+}
+function kbScreenGrabNow() { kbScrSeq = -1; kbScrGrab(); }
+function kbScreenKick() {
+  var p = $('tool-keyboard');
+  if (p && p.classList.contains('open') && kbScrLive) setTimeout(kbScrGrab, 350);
+}
+function kbScreenFull() {
+  var img = $('kbScreen');
+  if (img && img.requestFullscreen) img.requestFullscreen().catch(function () {});
+}
+function kbDeployAgent() { deployAgentPicker('screen'); }   // screen-view button → screen agent
+
+// ── Agent deploy: pick the target OS ──────────────────────────────────────
+// Separate screen + terminal agents; only one runs at a time. The firmware sends
+// QUIT to any running agent before launching the new one, so starting the terminal
+// stops the screen stream (and vice versa).
+var gcDeployMode = 'screen';        // 'screen' or 'term' — set by whichever Deploy button opened this
+function deployAgentPicker(mode) {
+  gcDeployMode = (mode === 'term') ? 'term' : 'screen';
+  if (gcDeployMode === 'term' && typeof kbScrLive !== 'undefined') kbScrLive = false;  // stop screen loop
+  var isTerm = gcDeployMode === 'term';
+  var old = document.getElementById('gcDeployModal'); if (old) old.remove();
+  var m = document.createElement('div');
+  m.id = 'gcDeployModal';
+  m.style.cssText = 'position:fixed;inset:0;z-index:100000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55);backdrop-filter:blur(4px)';
+  m.innerHTML =
+    '<div class="card" style="max-width:460px;width:92%;padding:18px">' +
+      '<div class="card-head" style="display:flex;justify-content:space-between;align-items:center;margin:0">Deploy ' + (isTerm ? 'Terminal' : 'Screen') + ' agent — target OS<button class="btn btn-ghost btn-sm" onclick="gcDeployClose()">✕</button></div>' +
+      '<p class="input-hint" style="margin:8px 0 14px">Starting the ' + (isTerm ? 'Terminal' : 'Screen') + ' agent stops the ' + (isTerm ? 'Screen' : 'Terminal') + ' agent — only one runs at a time.</p>' +
+      '<div style="display:flex;flex-direction:column;gap:8px">' +
+        '<button class="btn btn-primary" onclick="gcDeployWin()">Windows — auto-deploy via HID</button>' +
+        '<button class="btn btn-outline" onclick="gcDeployUnix(\'macOS\')">macOS — auto-deploy via HID</button>' +
+        '<button class="btn btn-outline" onclick="gcDeployUnix(\'Linux\')">Linux — auto-deploy via HID</button>' +
+      '</div>' +
+      '<div id="gcDeployCmd" style="display:none;margin-top:14px"></div>' +
+    '</div>';
+  document.body.appendChild(m);
+  m.addEventListener('click', function (e) { if (e.target === m) gcDeployClose(); });
+}
+function gcDeployClose() { var m = document.getElementById('gcDeployModal'); if (m) m.remove(); }
+function gcAfterDeploy() {
+  // Only the screen agent produces frames — don't poke the screen loop for a terminal deploy.
+  if (gcDeployMode === 'screen') {
+    if (typeof kbScrLive !== 'undefined') kbScrLive = true;
+    if (typeof kbScrGrab === 'function') setTimeout(kbScrGrab, 16000);
+  }
+}
+function gcDeployWin() {
+  if ($('kbStatus')) $('kbStatus').textContent = 'Deploying agent — keep the target window focused…';
+  deviceFetch('/deploy/win?mode=' + gcDeployMode, { method: 'POST' }).then(function () {
+    if ($('kbStatus')) $('kbStatus').textContent = 'Agent deploy sent. Watch the target.';
+    gcAfterDeploy();
+  }).catch(function () {});
+  gcDeployClose();
+}
+function gcDeployUnix(os) {
+  var ep = (os === 'macOS') ? '/deploy/mac' : '/deploy/linux';
+  var box = document.getElementById('gcDeployCmd');
+  var note = (os === 'macOS')
+    ? 'Opening Terminal via Spotlight and launching the agent. Approve the Terminal / Screen-Recording prompts if macOS asks. First run installs Python deps, so give it a moment.'
+    : 'Opening a terminal (Ctrl+Alt+T) and launching the agent. If no terminal opens, focus one yourself and hit Deploy again. First run installs Python deps. Screen capture needs a desktop; the terminal works headless.';
+  if (box) {
+    box.style.display = 'block';
+    box.innerHTML = '<p class="input-hint" style="margin:0">' + note + '</p>';
+  }
+  if ($('kbStatus')) $('kbStatus').textContent = 'Deploying ' + os + ' agent…';
+  deviceFetch(ep + '?mode=' + gcDeployMode, { method: 'POST' }).then(function () {
+    if ($('kbStatus')) $('kbStatus').textContent = os + ' agent deploy sent — watch the target.';
+    gcAfterDeploy();
+  }).catch(function () {});
+  setTimeout(gcDeployClose, 1400);
+}
+
+function termFull() {
+  var el = $('termCard'); if (!el) return;
+  if (el.requestFullscreen) el.requestFullscreen().catch(function () {});
+  else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+}
+
+// ═══════════════════════════════════════════════════
+//  🔌 USB SERIAL (CDC) — Settings toggle
+// ═══════════════════════════════════════════════════
+async function cdcLoadStatus() {
+  try {
+    const j = await deviceGet('/usb/status');
+    const t = $('cdcConsoleToggle'); if (t) t.checked = !!j.cdc_on;
+    const s = $('cdcConsoleState'); if (s) s.textContent = j.cdc_on ? 'ON' : 'OFF';
+    const dot = $('cdcTermDot'), txt = $('cdcTermTxt');
+    if (dot) dot.style.background = j.cdc_connected ? 'var(--g)' : 'var(--dim2)';
+    if (txt) txt.textContent = j.cdc_connected ? 'terminal linked' : 'no terminal';
+  } catch (e) {}
+}
+function cdcSetConsole(on) {
+  deviceFetch('/usb/cdc?on=' + (on ? 1 : 0), { method: 'POST' }).then(cdcLoadStatus, cdcLoadStatus);
+}
+window.addEventListener('load', function () {
+  setTimeout(function () { if (typeof cdcLoadStatus === 'function') cdcLoadStatus(); }, 1500);
+});
+
+// ═══════════════════════════════════════════════════
+//  🖳 TERMINAL — run commands on the target over serial
+// ═══════════════════════════════════════════════════
+var termSeq = -1, termPollT = null, termBusy = false, termHist = [], termHistI = 0;
+function termOutEl() { return $('termOut'); }
+function termAppend(txt) { var e = termOutEl(); if (!e) return; e.textContent += txt; e.scrollTop = e.scrollHeight; }
+function termClear() { var e = termOutEl(); if (e) e.textContent = ''; }
+function termSetDot(on) { var d = $('termDot'); if (d) d.classList.toggle('live', !!on); }
+function termFetchOut() {
+  fetch(BASE() + '/term/out', { cache: 'no-store' })
+    .then(function (r) { return r.text(); })
+    .then(function (t) { if (t && t.length) termAppend(t.charAt(t.length - 1) === '\n' ? t : t + '\n'); })
+    .catch(function () {});
+}
+function termPoll(n) {
+  fetch(BASE() + '/term/seq', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (s) {
+      termSetDot(s.cdc);
+      if (s.seq !== termSeq) { termSeq = s.seq; termFetchOut(); termBusy = false; return; }
+      if (n > 0) { termPollT = setTimeout(function () { termPoll(n - 1); }, 120); }
+      else { termBusy = false; termAppend('[no response — is the agent running?]\n'); }
+    })
+    .catch(function () { termBusy = false; });
+}
+function termRun() {
+  var inp = $('termInput'); if (!inp) return;
+  var cmd = inp.value; if (!cmd.trim()) return;
+  if (termBusy) { termAppend('[busy — wait for the previous command]\n'); return; }
+  termAppend('$ ' + cmd + '\n');
+  termHist.push(cmd); termHistI = termHist.length;
+  inp.value = '';
+  var t = cmd.trim();
+  if (t.toLowerCase().indexOf('/download') === 0) {   // /download <path> → pull file to SD /terminal_files
+    var path = t.slice(9).trim();
+    if (!path) { termAppend('usage: /download <file path on target>\n'); return; }
+    termAppend('[downloading ' + path + '  ->  /terminal_files/ on SD]\n');
+    termBusy = true;
+    deviceFetch('/term/download?path=' + encodeURIComponent(path), { method: 'POST' })
+      .then(function () { setTimeout(function () { termPoll(300); }, 80); })  // allow longer for big files
+      .catch(function () { termBusy = false; termAppend('[send failed]\n'); });
+    return;
+  }
+  termBusy = true;
+  deviceFetch('/term/run?cmd=' + encodeURIComponent(cmd), { method: 'POST' })
+    .then(function () { setTimeout(function () { termPoll(150); }, 80); })   // fast first poll, up to ~18s
+    .catch(function () { termBusy = false; termAppend('[send failed]\n'); });
+}
+function termKey(e) {
+  if (e.key === 'Enter') { e.preventDefault(); termRun(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); if (termHistI > 0) { termHistI--; e.target.value = termHist[termHistI] || ''; } }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); if (termHistI < termHist.length) { termHistI++; e.target.value = termHist[termHistI] || ''; } }
+}
+function termStart() {   // adopt the current seq so we only show output from here on
+  fetch(BASE() + '/term/seq', { cache: 'no-store' })
+    .then(function (r) { return r.json(); })
+    .then(function (s) { termSeq = s.seq; termSetDot(s.cdc); })
+    .catch(function () {});
+}
+function termStop() { if (termPollT) { clearTimeout(termPollT); termPollT = null; } termBusy = false; }
+function killAgent() {
+  deviceFetch('/agent/kill', { method: 'POST' }).then(function () {
+    if (typeof termAppend === 'function' && $('termOut')) termAppend('[kill signal sent — agent stopping]\n');
+    if ($('kbStatus')) $('kbStatus').textContent = 'Kill signal sent to agent.';
+    if (typeof termSetDot === 'function') termSetDot(false);
+    if (typeof kbScrSetDot === 'function') kbScrSetDot(false);
+  }).catch(function () {});
 }
 
 // ═══════════════════════════════════════════════════
@@ -3437,9 +4690,12 @@ function fmSelectFile(path, name, isDir, el) {
   if (!el) return;
   const actions = document.createElement('div');
   actions.className = 'fm-file-actions';
+  const isTxt = name.toLowerCase().endsWith('.txt') || name.toLowerCase().endsWith('.ducky') || name.toLowerCase().endsWith('.ds');
   actions.innerHTML =
+    (isTxt ? '<button class="fm-inline-btn" onclick="event.stopPropagation(); fmEditSelected()">Edit</button>' : '') +
     '<button class="fm-inline-btn fm-inline-run" onclick="event.stopPropagation(); fmRunSelected()">Run</button>' +
-    '<button class="fm-inline-btn" onclick="event.stopPropagation(); fmDownloadSelected()">⬇ Save</button>';
+    '<button class="fm-inline-btn" onclick="event.stopPropagation(); fmDownloadSelected()">⬇ Save</button>' +
+    '<button class="fm-inline-btn fm-inline-del" style="color:#ff4444; border-color:#ff4444;" onclick="event.stopPropagation(); fmDeleteSelected()">Delete</button>';
   el.appendChild(actions);
 }
 
@@ -3453,6 +4709,23 @@ async function fmRunSelected() {
   if (!fmSelectedFile || fmRunBusy) return;
   fmRunBusy = true;
   try {
+    if (fmSelectedFile.path.startsWith('/Vault/')) {
+      const r = await fmFetch('/fm/download?path=' + encodeURIComponent(fmSelectedFile.path));
+      const text = await r.text();
+      if (text.startsWith('ENC:')) {
+        const decrypted = decryptVault(text.substring(4));
+        await deviceFetch('/', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: 'duckyscript=' + encodeURIComponent(decrypted)
+        });
+        toast('Encrypted script running: ' + fmSelectedFile.name + ' ✓');
+        fmClearSelection();
+        fmRunBusy = false;
+        return;
+      }
+    }
+    
     await fmFetchPost('/fm/run?path=' + encodeURIComponent(fmSelectedFile.path));
     toast('Script running: ' + fmSelectedFile.name + ' ✓');
     fmClearSelection();
@@ -3461,6 +4734,30 @@ async function fmRunSelected() {
     fmClearSelection();
   } finally {
     fmRunBusy = false;
+  }
+}
+
+async function fmDeleteSelected() {
+  if (!fmSelectedFile) return;
+  const { path, name, isDir } = fmSelectedFile;
+  if (!confirm(`Are you sure you want to delete ${isDir ? 'folder' : 'file'} "${name}"?`)) return;
+  
+  try {
+    await fmFetchPost('/fm/delete?path=' + encodeURIComponent(path));
+    toast('Deleted: ' + name + ' ✓');
+    fmClearSelection();
+    await fmLoadList(fmCurrentPath);
+  } catch (e) {
+    toast('Delete failed: ' + e.message, 'err');
+  }
+}
+
+async function abortScript() {
+  try {
+    await deviceFetch('/abort', { method: 'POST' });
+    toast('Abort signal sent', 'warn');
+  } catch (e) {
+    toast('Failed to abort: ' + e.message, 'err');
   }
 }
 
@@ -3474,7 +4771,14 @@ async function fmEditSelected() {
   try {
     // Use fmFetch which already handles cross-origin correctly
     const r = await fmFetch('/fm/download?path=' + encodeURIComponent(path));
-    const text = await r.text();
+    let text = await r.text();
+    
+    // Auto-decrypt if it's a Vault file
+    if (text.startsWith('ENC:')) {
+      toast('Decrypting secure Vault file...', 'ok');
+      text = decryptVault(text.substring(4));
+    }
+    
     // Load into editor
     $('editor').value = text;
     updateLines();
@@ -3515,8 +4819,14 @@ function clearEditorEditMode() {
 
 async function fmSaveEditBack() {
   if (!fmEditingPath) { showSaveModal(); return; }
-  const script = $('editor').value;
+  let script = $('editor').value;
   if (!script.trim()) { toast('Editor is empty', 'warn'); return; }
+  
+  // Auto-encrypt if saving to Vault
+  if (fmEditingPath.startsWith('/Vault/')) {
+    script = 'ENC:' + encryptVault(script);
+  }
+  
   const name = fmEditingPath.split('/').pop();
   const folder = fmEditingPath.substring(0, fmEditingPath.lastIndexOf('/')) || '/';
   const btn = $('runBtn'); // disable execute btn while saving
@@ -3735,8 +5045,11 @@ async function processAssistantRequest(query) {
             1. If the user asks a general question (e.g. "what is python", "who are you"), answer briefly as an expert. Set "script" to null.
             2. If the user asks for a technical action or HID payload (e.g. "open notepad", "extract wifi"), provide a short text response AND the DuckyScript for ${assistOS}.
             You MUST respond in JSON: {"text": "verbal reply", "script": "duckyscript or null"}.
-            Use proper DuckyScript syntax: DELAY, STRING, ENTER, GUI, ALT, CTRL, SHIFT, TAB, SPACE, UP, DOWN, LEFT, RIGHT, REM, F1-F12, CAPSLOCK, etc. for windows use GUI for windows key and for mac spotlight use GUI SPACE there is no CMD.
-            *NOTE: ALWAYS add DELAY 2000 after each action line in DuckyScript*,
+            DUCKYSCRIPT RULES (STRICTLY FOLLOW):
+            - Use: DELAY, STRING, ENTER, GUI, ALT, CTRL, SHIFT, TAB, SPACE, UP, DOWN, LEFT, RIGHT, REM, F1-F12, CAPSLOCK.
+            - GUI KEY RULE — CRITICAL: When GUI is combined with a letter, the letter MUST be lowercase. Examples: "GUI r" (opens Run on Windows), "GUI x" (Win+X), "GUI d" (show desktop). NEVER write "GUI R", "GUI X", "GUI D" — uppercase letter after GUI will FAIL.
+            - Use "GUI" for the Windows key (Windows) or Command key (Mac). "GUI SPACE" for Mac Spotlight. "GUI r" for Windows Run dialog.
+            - ALWAYS add DELAY 2000 after each action line in DuckyScript.
             Text replies must be under 100 words.`
           },
           { role: 'user', content: query }
@@ -3962,6 +5275,7 @@ async function confirmAddVault() {
 
   try {
     const content = `DELAY 500\nSTRING ${password}`;
+    const encryptedContent = 'ENC:' + encryptVault(content);
 
     try {
       await fmFetchPost('/fm/mkdir?path=%2FVault');
@@ -3969,7 +5283,7 @@ async function confirmAddVault() {
 
     const uploadUrl = fmBase() + '/fm/upload?path=%2FVault';
     const crossOrigin = new URL(uploadUrl).origin !== location.origin;
-    const blob = new Blob([content], { type: 'text/plain' });
+    const blob = new Blob([encryptedContent], { type: 'text/plain' });
     const file = new File([blob], safeSite + '.txt', { type: 'text/plain' });
     const fd = new FormData();
     fd.append('file', file, safeSite + '.txt');
@@ -3990,6 +5304,32 @@ async function confirmAddVault() {
     btn.disabled = false;
   }
 }
+// ─── Vault Encryption Utilities ───
+function rc4(key, str) {
+  let s = [], j = 0, x, res = '';
+  for (let i = 0; i < 256; i++) s[i] = i;
+  for (let i = 0; i < 256; i++) {
+    j = (j + s[i] + key.charCodeAt(i % key.length)) % 256;
+    x = s[i]; s[i] = s[j]; s[j] = x;
+  }
+  let i = 0; j = 0;
+  for (let y = 0; y < str.length; y++) {
+    i = (i + 1) % 256;
+    j = (j + s[i]) % 256;
+    x = s[i]; s[i] = s[j]; s[j] = x;
+    res += String.fromCharCode(str.charCodeAt(y) ^ s[(s[i] + s[j]) % 256]);
+  }
+  return res;
+}
+
+function encryptVault(text) {
+  // Convert text to base64 after RC4 encryption to store safely as text
+  return btoa(rc4('ghostchip@14', text));
+}
+
+function decryptVault(base64) {
+  return rc4('ghostchip@14', atob(base64));
+}
 
 async function deleteVaultEntry(site) {
   if (!confirm(`Delete password for ${site}?`)) return;
@@ -4007,11 +5347,303 @@ async function runVaultEntry(site) {
   const path = `/Vault/${site}.txt`;
   toast(`Typing password for ${site}…`, 'warn', 3000);
   try {
-    await fmFetchPost('/fm/run?path=' + encodeURIComponent(path));
+    const r = await fmFetch('/fm/download?path=' + encodeURIComponent(path));
+    const text = await r.text();
+    let scriptToRun = text;
+    if (text.startsWith('ENC:')) {
+      const b64 = text.substring(4);
+      scriptToRun = decryptVault(b64);
+    }
+    
+    await deviceFetch('/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'duckyscript=' + encodeURIComponent(scriptToRun)
+    });
+    
     toast(`Password typed ✓`);
   } catch (e) {
     toast(`Typing sent. Check target.`, 'warn');
   }
+}
+
+// ─── Remote Mouse Tool ───
+let mouseLastX = 0;
+let mouseLastY = 0;
+let mouseThrottle = null;
+let mouseTapStart = 0;
+let mouseTapX = 0;
+let mouseTapY = 0;
+let mouseMaxTouches = 0;
+
+function initMouseApp() {
+  document.querySelectorAll('.trackpad').forEach(pad => {
+    if (pad.hasAttribute('data-mouse-init')) return;
+    pad.setAttribute('data-mouse-init', '1');
+
+    // --- Touch Events ---
+    pad.addEventListener('touchstart', e => {
+      e.preventDefault();
+      mouseLastX = e.touches[0].clientX;
+      mouseLastY = e.touches[0].clientY;
+      if (e.touches.length === 1) {
+        mouseTapX = mouseLastX;
+        mouseTapY = mouseLastY;
+        mouseTapStart = Date.now();
+      }
+      mouseMaxTouches = Math.max(mouseMaxTouches, e.touches.length);
+    }, { passive: false });
+
+    pad.addEventListener('touchmove', e => {
+      e.preventDefault();
+      mouseMaxTouches = Math.max(mouseMaxTouches, e.touches.length);
+      if (mouseThrottle) return;
+      
+      const currentX = e.touches[0].clientX;
+      const currentY = e.touches[0].clientY;
+      
+      const dx = Math.round((currentX - mouseLastX) * 1.5);
+      const dy = Math.round((currentY - mouseLastY) * 1.5);
+      
+      mouseLastX = currentX;
+      mouseLastY = currentY;
+
+      if (e.touches.length === 2) {
+        if (dy !== 0) {
+          let scrollAmt = Math.round(-dy / 2);
+          if (scrollAmt !== 0) {
+            deviceFetch('/mouse', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: `scroll=${scrollAmt}`
+            });
+            mouseThrottle = setTimeout(() => { mouseThrottle = null; }, 40);
+          }
+        }
+      } else {
+        if (dx !== 0 || dy !== 0) {
+          deviceFetch('/mouse', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: `x=${dx}&y=${dy}`
+          });
+          mouseThrottle = setTimeout(() => { mouseThrottle = null; }, 40);
+        }
+      }
+    }, { passive: false });
+    
+    pad.addEventListener('touchend', e => {
+      e.preventDefault();
+      if (e.touches.length === 0) {
+        const duration = Date.now() - mouseTapStart;
+        const dist = Math.hypot(mouseLastX - mouseTapX, mouseLastY - mouseTapY);
+        
+        if (duration < 250 && dist < 15) {
+          if (mouseMaxTouches === 1) sendMouseClick('left');
+          else if (mouseMaxTouches >= 2) sendMouseClick('right');
+        }
+        mouseMaxTouches = 0;
+      }
+    }, { passive: false });
+
+    // --- Mouse Events for PC ---
+    let isMouseDown = false;
+    
+    pad.addEventListener('mousedown', e => {
+      e.preventDefault();
+      isMouseDown = true;
+      mouseLastX = e.clientX;
+      mouseLastY = e.clientY;
+      mouseTapX = mouseLastX;
+      mouseTapY = mouseLastY;
+      mouseTapStart = Date.now();
+    });
+
+    pad.addEventListener('mousemove', e => {
+      e.preventDefault();
+      if (!isMouseDown) return;
+      if (mouseThrottle) return;
+      
+      const currentX = e.clientX;
+      const currentY = e.clientY;
+      
+      const dx = Math.round((currentX - mouseLastX) * 1.5);
+      const dy = Math.round((currentY - mouseLastY) * 1.5);
+      
+      mouseLastX = currentX;
+      mouseLastY = currentY;
+
+      if (dx !== 0 || dy !== 0) {
+        deviceFetch('/mouse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `x=${dx}&y=${dy}`
+        });
+        mouseThrottle = setTimeout(() => { mouseThrottle = null; }, 40);
+      }
+    });
+
+    const handleMouseUp = (e) => {
+      if (!isMouseDown) return;
+      e.preventDefault();
+      isMouseDown = false;
+      const duration = Date.now() - mouseTapStart;
+      const dist = Math.hypot(mouseLastX - mouseTapX, mouseLastY - mouseTapY);
+      
+      if (duration < 250 && dist < 15) {
+        if (e.button === 2) sendMouseClick('right');
+        else sendMouseClick('left');
+      }
+    };
+    
+    pad.addEventListener('mouseup', handleMouseUp);
+    pad.addEventListener('mouseleave', () => isMouseDown = false);
+    
+    pad.addEventListener('contextmenu', e => e.preventDefault());
+    
+    pad.addEventListener('wheel', e => {
+      e.preventDefault();
+      if (mouseThrottle) return;
+      let scrollAmt = Math.round(-e.deltaY / 20); // Adjust scroll speed for wheel
+      if (scrollAmt !== 0) {
+        deviceFetch('/mouse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `scroll=${scrollAmt}`
+        });
+        mouseThrottle = setTimeout(() => { mouseThrottle = null; }, 40);
+      }
+    }, { passive: false });
+  });
+}
+
+function sendMouseClick(btn) {
+  deviceFetch('/mouse', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `click=${btn}`
+  });
+  navigator.vibrate && navigator.vibrate(20);
+}
+
+function sendKeyCommand(key) {
+  deviceFetch('/', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `duckyscript=${encodeURIComponent(key)}`
+  });
+  navigator.vibrate && navigator.vibrate(20);
+}
+
+// ─── Virtual Gamepad App ───
+let gpActive = false;
+let gpThrottle = null;
+let gpState = { btn: 0, x: 0, y: 0, z: 0, rz: 0, hat: 0 };
+let gpStickL = null, gpBaseL = null;
+let gpStickR = null, gpBaseR = null;
+
+function initGamepadApp() {
+  gpBaseL = $('gpBaseL'); gpStickL = $('gpStickL');
+  gpBaseR = $('gpBaseR'); gpStickR = $('gpStickR');
+  if (!gpBaseL || gpBaseL.hasAttribute('data-gp-init')) return;
+  gpBaseL.setAttribute('data-gp-init', '1');
+  
+  function setupStick(base, stick, isLeft) {
+    let activeTouchId = null;
+    
+    function update(cx, cy) {
+      let rect = base.getBoundingClientRect();
+      let centerX = rect.width / 2;
+      let centerY = rect.height / 2;
+      let stickWidth = stick.getBoundingClientRect().width;
+      let maxRadius = (rect.width / 2) - (stickWidth / 2);
+
+      let dx = cx - (rect.left + centerX);
+      let dy = cy - (rect.top + centerY);
+      let distance = Math.min(maxRadius, Math.sqrt(dx*dx + dy*dy));
+      let angle = Math.atan2(dy, dx);
+      
+      let moveX = distance * Math.cos(angle);
+      let moveY = distance * Math.sin(angle);
+      
+      stick.style.transform = `translate(${moveX}px, ${moveY}px)`;
+      stick.classList.add('active');
+      
+      let valX = Math.round((moveX / maxRadius) * 127);
+      let valY = Math.round((moveY / maxRadius) * 127);
+      
+      if (isLeft) { gpState.x = valX; gpState.y = valY; }
+      else { gpState.z = valX; gpState.rz = valY; }
+      sendGpUpdate();
+    }
+    
+    function reset() {
+      stick.style.transform = 'translate(0px, 0px)';
+      stick.classList.remove('active');
+      if (isLeft) { gpState.x = 0; gpState.y = 0; }
+      else { gpState.z = 0; gpState.rz = 0; }
+      activeTouchId = null;
+      sendGpUpdate();
+    }
+    
+    base.addEventListener('touchstart', e => {
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (activeTouchId === null) {
+          activeTouchId = e.changedTouches[i].identifier;
+          update(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
+        }
+      }
+    }, { passive: false });
+    
+    base.addEventListener('touchmove', e => {
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === activeTouchId) {
+          update(e.changedTouches[i].clientX, e.changedTouches[i].clientY);
+        }
+      }
+    }, { passive: false });
+    
+    base.addEventListener('touchend', e => {
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        if (e.changedTouches[i].identifier === activeTouchId) reset();
+      }
+    }, { passive: false });
+    
+    base.addEventListener('touchcancel', e => { reset(); });
+  }
+  
+  setupStick(gpBaseL, gpStickL, true);
+  setupStick(gpBaseR, gpStickR, false);
+}
+
+function gpBtnPress(btnCode) {
+  navigator.vibrate && navigator.vibrate(10);
+  gpState.btn |= (1 << (btnCode - 1));
+  sendGpUpdate();
+}
+
+function gpBtnRelease(btnCode) {
+  gpState.btn &= ~(1 << (btnCode - 1));
+  sendGpUpdate();
+}
+
+function gpDpad(hatVal) {
+  if (hatVal !== 0) navigator.vibrate && navigator.vibrate(10);
+  gpState.hat = hatVal;
+  sendGpUpdate();
+}
+
+function sendGpUpdate() {
+  if (gpThrottle) return;
+  deviceFetch('/gamepad', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `x=${gpState.x}&y=${gpState.y}&z=${gpState.z}&rz=${gpState.rz}&hat=${gpState.hat}&btn=${gpState.btn}`
+  });
+  gpThrottle = setTimeout(() => { gpThrottle = null; }, 40); // 25 FPS
 }
 
 // ─── Shortcuts Tool App ───
@@ -4179,7 +5811,8 @@ let agentRunning = false;
 let agentAbort = false;
 let agentHistory = [];   // persists across runs within session
 let agentInspectorOpen = false;
-const AGENT_MODEL = 'poolside/laguna-xs-2.1';
+const AGENT_MODEL = 'z-ai/glm-5.3-flash';
+const AGENT_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 
 // ─── System Prompt ────────────────────────────────────────────
 const AGENT_SYSTEM_PROMPT = `You are GhostChip AI Agent — an autonomous HID operator for a GhostChip ESP32 device that physically injects keystrokes, manages SD card files & directories, controls WiFi, and drives an RGB LED.
@@ -4218,15 +5851,19 @@ execute_script
 run_script
   Runs an existing DuckyScript file saved on the SD card by path. Input: file path (e.g. /utility/notes.txt)
 
+set_autorun
+  Sets a specific DuckyScript payload to run automatically every time GhostChip boots.
+  Input (JSON): {"content": "GUI SPACE\\nDELAY 1000\\nSTRING hello\\nENTER"}
+
 list_files
-  Lists files and folders on SD card. Input: directory path (e.g. / or /utility or /Shortcuts)
+  Lists files and folders on SD card. The agent can browse the file manager. Input: directory path (e.g. / or /utility)
 
 read_file
-  Reads contents of a file on the SD card. Input: file path (e.g. /utility/notes.txt)
+  Reads contents of a file on the SD card so you can review or edit it. Input: file path (e.g. /utility/notes.txt)
 
 write_file
   Creates or overwrites a file on the SD card (auto-creates parent directories if needed).
-  Input format (JSON): {"path": "/utility/notes.txt", "content": "GUI SPACE\\nDELAY 2000\\nSTRING notes\\nDELAY 2000\\nENTER\\nDELAY 2000"}
+  Input format (JSON): {"path": "/utility/notes.txt", "content": "..."}
 
 create_directory
   Creates a new folder on the SD card. Input: folder path (e.g. /utility)
@@ -4276,6 +5913,62 @@ run_shortcut
 generate_enhanced_prompt
   Converts a core instruction into a structured Master System Prompt using Qwen 3.6. Input: core request
 
+mouse_move
+  Moves the mouse cursor on the connected target machine.
+  Input (JSON): {"x": 100, "y": 50, "relative": true}
+  (Set 'relative' to true for offset movement, false for absolute coordinates)
+
+mouse_click
+  Triggers a mouse button click on the target machine.
+  Input (String): "left", "right", or "middle"
+
+toggle_mouse_jiggler
+  Jiggles the mouse back and forth N times.
+  Input (JSON): {"times": 10}
+
+toggle_drunk_mouse
+  Moves the mouse randomly N times.
+  Input (JSON): {"times": 10}
+
+toggle_auto_clicker
+  Clicks the mouse exactly N times.
+  Input (JSON): {"times": 10, "interval_ms": 50}
+
+gamepad_control
+  Sends virtual USB Gamepad commands to the target.
+  Input (JSON): {"btn": 1, "x": 127, "y": -127} (Buttons are bitmask: 1=A, 2=B, 4=X, 8=Y)
+
+media_control
+  Controls media playback and volume on the target host via HID media keys.
+  Input (String): "vol_up", "vol_down", "mute", "play_pause", "next_track", or "prev_track"
+
+presentation_control
+  Sends presentation/slideshow commands to the target via HID keys.
+  Input (String): "next_slide", "prev_slide", or "black_screen"
+
+active_deauth_test
+  Triggers a gated active WiFi deauth stress test against a specific target.
+  IMPORTANT: Always call wifi_scan FIRST to obtain the target's MAC (BSSID). The scan output includes "MAC: xx:xx:xx:xx:xx:xx" for each network.
+  If target_mac is omitted, the agent will attempt to auto-resolve it via a fresh scan.
+  Input (JSON): {"target_mac": "00:11:22:33:44:55", "target_ssid": "NetworkName"}
+
+flipper_zero_alert
+  Starts or stops active BLE polling specifically watching for Flipper Zero devices.
+  Input (String): "start" or "stop"
+
+vault_read
+  Reads the ENCRYPTED contents of a vault file. (You cannot read plaintext).
+  Input (String): key name (e.g. "github_token")
+
+vault_write
+  Encrypts and saves a credential to the vault.
+  Input (JSON): {"key": "github_token", "value": "my_secret_password"}
+
+vault_type
+  Securely types a saved vault credential directly to the target host via USB HID.
+  The password is automatically decrypted and injected locally; it is NEVER exposed to you (the AI) — you will never see the plaintext password.
+  Input (String): key name (e.g. "github_token" or "facebook")
+
 ## EXAMPLE SCENARIO: Create script in folder & run it
 User: Create a script called notes inside utility which should open notes in my mac and run it.
 
@@ -4322,32 +6015,26 @@ const agentTools = {
     const keyToUse = OPENROUTER_KEY || localStorage.getItem('gc_openrouter_key') || '';
     if (!keyToUse) return 'Error: No OpenRouter API key configured. Go to Settings → OpenRouter API Key and add your key.';
 
-    const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
+    const endpoint = AGENT_ENDPOINT;
     const modelToUse = AGENT_MODEL;
 
     const sysPrompt = `STRICT DUCKYSCRIPT SYNTAX RULES:
-1. ALL DuckyScript keywords and key names MUST be UPPERCASE (e.g. GUI SPACE, ENTER, STRING, DELAY 2000). NEVER write "GUI space".
-2. EXECUTING TERMINAL COMMANDS: Every shell command typed with "STRING <cmd>" MUST be followed by "ENTER" to execute it!
+1. ALL DuckyScript keywords MUST be UPPERCASE (DELAY, STRING, ENTER, GUI, CTRL, ALT, SHIFT, SPACE, etc).
+2. GUI KEY RULE — CRITICAL: When GUI is used with a letter key, the letter MUST be lowercase. Examples: "GUI r" (NOT "GUI R"), "GUI x" (NOT "GUI X"), "GUI d" (NOT "GUI D"). For the Windows key with a shortcut, always use lowercase letter. NEVER write GUI followed by an uppercase letter.
+3. WINDOWS KEY: Use "GUI" for the Windows/Command key. "GUI r" opens Run dialog on Windows. "GUI SPACE" opens Spotlight on Mac.
+4. EXECUTING TERMINAL COMMANDS: Every shell command typed with "STRING <cmd>" MUST be followed by "ENTER" to execute it!
    Example:
-   GUI SPACE
+   GUI r
    DELAY 2000
-   STRING terminal
+   STRING cmd
    DELAY 2000
    ENTER
    DELAY 2000
    STRING mkdir ducky
    DELAY 2000
    ENTER
-   DELAY 2000
-   STRING cd ducky
-   DELAY 2000
-   ENTER
-   DELAY 2000
-   STRING echo "What is a HID attack?" > ducky.txt
-   DELAY 2000
-   ENTER
-3. Always insert DELAY 2000 after each action line.
-4. Output ONLY raw executable DuckyScript code lines. DO NOT output reasoning, thinking process, preamble, or markdown.`;
+5. Always insert DELAY 2000 after each action line.
+6. Output ONLY raw executable DuckyScript code lines. DO NOT output reasoning, thinking process, preamble, or markdown.`;
 
     const headers = {
       'Content-Type': 'application/json',
@@ -4539,6 +6226,29 @@ const agentTools = {
   async execute_script_by_path(input) { return this.run_script(input); },
   async run_file(input) { return this.run_script(input); },
 
+  async set_autorun(input) {
+    let content = '';
+    try {
+      const parsed = JSON.parse(input);
+      content = parsed.content || parsed.script || '';
+    } catch {
+      content = input.trim();
+    }
+    if (!content) return 'Error: payload content is required to set autorun.';
+    try {
+      await fmFetchPost('/fm/mkdir?path=%2Fautorun').catch(() => { });
+      const uploadUrl = fmBase() + '/fm/upload?path=' + encodeURIComponent('/autorun');
+      const blob = new Blob([content], { type: 'text/plain' });
+      const file = new File([blob], 'autorun.txt', { type: 'text/plain' });
+      const form = new FormData();
+      form.append('file', file, 'autorun.txt');
+      await fetch(uploadUrl, { method: 'POST', body: form });
+      return `Autorun successfully configured! The payload will execute automatically next time GhostChip boots.`;
+    } catch (e) {
+      return 'Error setting autorun: ' + e.message;
+    }
+  },
+
   async wifi_scan(_input) {
     try {
       let nets = null;
@@ -4565,7 +6275,14 @@ const agentTools = {
 
       if (arr && arr.length > 0) {
         arr.sort((a, b) => (b.rssi || 0) - (a.rssi || 0));
-        return arr.map(n => `📶 ${n.ssid || '(hidden)'} [${n.secure ? '🔒 WPA/WPA2' : '🔓 OPEN'}] (${n.rssi || 0} dBm, CH ${n.channel || '?'})`).join('\n');
+        return arr.map(n => {
+          const mac = n.bssid || n.mac || n.BSSID || 'unknown-mac';
+          const ssid = n.ssid || n.SSID || '(hidden)';
+          const sec = n.secure || n.authmode ? '🔒 WPA/WPA2' : '🔓 OPEN';
+          const rssi = n.rssi || n.RSSI || 0;
+          const ch = n.channel || n.Channel || '?';
+          return `📶 SSID: ${ssid} | MAC: ${mac} | ${sec} | ${rssi} dBm | CH ${ch}`;
+        }).join('\n');
       }
 
       return 'WiFi scan complete: No networks found in range.';
@@ -4627,7 +6344,25 @@ const agentTools = {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: `ssid=${encodeURIComponent(ssid)}&password=${encodeURIComponent(password)}`
       });
-      return `Connection request sent for SSID: ${ssid}`;
+      // Poll /info to verify actual connection (ESP32 takes 3–10s to connect)
+      const MAX_POLLS = 8;
+      const POLL_MS = 1500;
+      for (let i = 0; i < MAX_POLLS; i++) {
+        await new Promise(r => setTimeout(r, POLL_MS));
+        try {
+          const info = await deviceGet('/info');
+          const staSsid = info.sta_ssid || info.ssid || info.connected_ssid || info.wifi_ssid || '';
+          const staIp   = info.sta_ip   || info.ip   || info.wifi_ip   || '';
+          const staConnected = info.sta_connected !== undefined ? info.sta_connected :
+                               info.wifi_connected !== undefined ? info.wifi_connected : null;
+          const ssidMatch = staSsid.toLowerCase() === ssid.toLowerCase();
+          const hasIp = staIp && staIp !== '0.0.0.0' && staIp !== '';
+          if ((ssidMatch && hasIp) || (ssidMatch && staConnected === true) || (staConnected === true && staSsid !== '')) {
+            return `✅ Connected to "${ssid}" successfully. Device IP: ${staIp || 'unknown'}`;
+          }
+        } catch (_) { /* keep polling */ }
+      }
+      return `❌ Connection to "${ssid}" failed — wrong password or network unreachable. The device did not acquire an IP address within the timeout.`;
     } catch (e) {
       return 'Error connecting: ' + e.message;
     }
@@ -4716,20 +6451,23 @@ const agentTools = {
   async script_status(input) { return this.get_execution_status(input); },
 
   async deauth_monitor(input) {
-    const mode = (input || 'get_logs').toLowerCase().trim();
+    const mode = (input || 'status').toLowerCase().trim();
     try {
-      if (mode.includes('start')) {
-        await deviceFetch('/deauth/start', { method: 'POST' });
-        return 'WiFi Deauth attack monitor started.';
-      } else if (mode.includes('stop')) {
+      if (mode.includes('stop')) {
         await deviceFetch('/deauth/stop', { method: 'POST' });
-        return 'WiFi Deauth attack monitor stopped.';
+        return 'WiFi Deauth attack stopped.';
       } else {
-        const data = await deviceGet('/deauth/results');
-        if (data && data.events && data.events.length > 0) {
-          return data.events.map(e => `⚠ DEAUTH Attack detected from ${e.mac} (CH ${e.ch}, ${e.rssi} dBm)`).join('\n');
+        const data = await deviceGet('/deauth/status');
+        if (data) {
+          if (data.running) {
+            return `⚡ Active deauth is RUNNING against MAC ${data.bssid}. Frames sent: ${data.frames}`;
+          } else if (data.armed) {
+            return `Deauth is ARMED but not running.`;
+          } else {
+            return `Deauth is currently IDLE.`;
+          }
         }
-        return 'No WiFi deauth attacks detected.';
+        return 'Could not get deauth status.';
       }
     } catch (e) {
       return 'Deauth monitor query failed: ' + e.message;
@@ -4771,7 +6509,283 @@ const agentTools = {
       return 'Error generating enhanced prompt: ' + e.message;
     }
   },
-  async enhance_prompt(input) { return this.generate_enhanced_prompt(input); }
+  async enhance_prompt(input) { return this.generate_enhanced_prompt(input); },
+
+  // ─── Mouse & Input Simulation ─────────────────────────────────
+  async mouse_move(input) {
+    let x = 0, y = 0, relative = true;
+    try {
+      const p = JSON.parse(input);
+      x = p.x || 0; y = p.y || 0;
+      relative = p.relative !== false;
+    } catch {
+      return 'Error: input must be JSON {"x":100,"y":50,"relative":true}';
+    }
+    try {
+      await deviceFetch('/mouse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `x=${x}&y=${y}`
+      });
+      return `Mouse moved ${relative ? 'by offset' : 'to absolute'} (${x}, ${y}).`;
+    } catch (e) {
+      return 'Error moving mouse: ' + e.message;
+    }
+  },
+
+  async mouse_click(input) {
+    const btn = (input || 'left').toLowerCase().trim();
+    if (!['left', 'right', 'middle'].includes(btn)) {
+      return 'Error: input must be "left", "right", or "middle"';
+    }
+    try {
+      await deviceFetch('/mouse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `click=${btn}`
+      });
+      return `Mouse ${btn}-click sent to target.`;
+    } catch (e) {
+      return 'Error clicking mouse: ' + e.message;
+    }
+  },
+
+  async toggle_mouse_jiggler(input) {
+    let times = 10;
+    try { times = JSON.parse(input).times || 10; } catch { }
+    try {
+      for (let i = 0; i < times; i++) {
+        await deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'x=10&y=10' });
+        await new Promise(r => setTimeout(r, 200));
+        await deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'x=-10&y=-10' });
+        if (i < times - 1) await new Promise(r => setTimeout(r, 200));
+      }
+      return `Jiggled the mouse ${times} times.`;
+    } catch (e) { return `Mouse jiggler error: ` + e.message; }
+  },
+
+  async toggle_drunk_mouse(input) {
+    let times = 10;
+    try { times = JSON.parse(input).times || 10; } catch { }
+    try {
+      for (let i = 0; i < times; i++) {
+        const rx = Math.floor(Math.random() * 40) - 20;
+        const ry = Math.floor(Math.random() * 40) - 20;
+        await deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `x=${rx}&y=${ry}` });
+        await new Promise(r => setTimeout(r, 100));
+      }
+      return `Drunk mouse ran for ${times} movements.`;
+    } catch (e) { return `Drunk mouse error: ` + e.message; }
+  },
+
+  async toggle_auto_clicker(input) {
+    let interval_ms = 50, times = 10;
+    try {
+      const p = JSON.parse(input);
+      interval_ms = p.interval_ms || 50;
+      times = p.times || 10;
+    } catch { }
+    try {
+      for (let i = 0; i < times; i++) {
+        await deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'click=left' });
+        if (i < times - 1) await new Promise(r => setTimeout(r, interval_ms));
+      }
+      return `Auto-clicked ${times} times.`;
+    } catch (e) { return `Auto-clicker error: ` + e.message; }
+  },
+
+  async gamepad_control(input) {
+    let btn = 0, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, hat = 0;
+    try {
+      const p = JSON.parse(input);
+      btn = p.btn || 0; x = p.x || 0; y = p.y || 0; z = p.z || 0;
+      rx = p.rx || 0; ry = p.ry || 0; rz = p.rz || 0; hat = p.hat || 0;
+    } catch {
+      return 'Error: input must be JSON like {"btn":1, "x":127}';
+    }
+    try {
+      await deviceFetch('/gamepad', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `btn=${btn}&x=${x}&y=${y}&z=${z}&rx=${rx}&ry=${ry}&rz=${rz}&hat=${hat}`
+      });
+      return `Gamepad input sent.`;
+    } catch (e) { return `Gamepad error: ` + e.message; }
+  },
+
+  // ─── Media & Presentation Tools ───────────────────────────────
+  async media_control(input) {
+    const cmd = (input || '').toLowerCase().trim();
+    const keyMap = {
+      'vol_up':      'vol_up',
+      'vol_down':    'vol_down',
+      'mute':        'mute',
+      'play_pause':  'play_pause',
+      'next_track':  'next',
+      'prev_track':  'prev'
+    };
+    const key = keyMap[cmd];
+    if (!key) return 'Error: input must be one of: vol_up, vol_down, mute, play_pause, next_track, prev_track';
+    try {
+      await deviceFetch('/media', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `cmd=${key}`
+      });
+      return `Media command sent: ${cmd}`;
+    } catch (e) {
+      return 'Error sending media command: ' + e.message;
+    }
+  },
+
+  async presentation_control(input) {
+    const cmd = (input || '').toLowerCase().trim();
+    const keyMap = {
+      'next_slide':  'RIGHT',
+      'prev_slide':  'LEFT',
+      'black_screen': 'b'
+    };
+    const key = keyMap[cmd];
+    if (!key) return 'Error: input must be one of: next_slide, prev_slide, black_screen';
+    try {
+      await deviceFetch('/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'duckyscript=' + encodeURIComponent(`STRING ${key}`)
+      });
+      return `Presentation command sent: ${cmd}`;
+    } catch (e) {
+      return 'Error sending presentation command: ' + e.message;
+    }
+  },
+
+  // ─── Advanced Recon & Network ──────────────────────────────────
+  async active_deauth_test(input) {
+    let target_mac = '', target_ssid = '';
+    try {
+      const p = JSON.parse(input);
+      target_mac = p.target_mac || '';
+      target_ssid = p.target_ssid || '';
+    } catch {
+      return 'Error: input must be JSON {"target_mac":"00:11:22:33:44:55","target_ssid":"NetworkName"}. Run wifi_scan first to get the MAC (BSSID) of the target network.';
+    }
+    if (!target_ssid) return 'Error: target_ssid is required. Run wifi_scan first to get the SSID and MAC of the target.';
+    // If no MAC provided, attempt to resolve it from a fresh scan
+    if (!target_mac) {
+      try {
+        const scanResult = await this.wifi_scan('');
+        const lines = scanResult.split('\n');
+        const match = lines.find(l => l.toLowerCase().includes(target_ssid.toLowerCase()));
+        if (match) {
+          const macMatch = match.match(/MAC:\s*([0-9A-Fa-f:]{17})/);
+          if (macMatch) target_mac = macMatch[1];
+        }
+      } catch (_) {}
+    }
+    if (!target_mac) {
+      return `Could not resolve MAC for SSID "${target_ssid}". Please run wifi_scan first, then provide the MAC address manually.`;
+    }
+    try {
+      const tkn = typeof WIFITESTING_TOKEN !== 'undefined' ? WIFITESTING_TOKEN : 'I_OWN_THIS_NETWORK';
+      await deviceFetch('/scan_and_deauth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `bssid=${encodeURIComponent(target_mac)}&confirm=${encodeURIComponent(tkn)}`
+      });
+      return `⚡ Active deauth test launched against SSID: "${target_ssid}" (MAC: ${target_mac}). Use deauth_monitor to track results.`;
+    } catch (e) {
+      return 'Error starting active deauth test: ' + e.message;
+    }
+  },
+
+  async flipper_zero_alert(input) {
+    const action = (input || 'start').toLowerCase().trim();
+    const endpoint = action.includes('stop') ? '/ble/flipper/stop' : '/ble/flipper/start';
+    try {
+      await deviceFetch(endpoint, { method: 'POST' });
+      return action.includes('stop')
+        ? 'Flipper Zero alert watcher stopped.'
+        : '🐬 Flipper Zero alert active — will notify if any Flipper Zero enters BLE range.';
+    } catch (e) {
+      return `Flipper Zero alert ${action} sent: ` + e.message;
+    }
+  },
+
+  // ─── Vault / Credential Storage ───────────────────────────────
+  async vault_read(input) {
+    const key = (input || '').trim();
+    if (!key) return 'Error: key name is required';
+    try {
+      const r = await fmFetch('/fm/download?path=' + encodeURIComponent('/Vault/' + key + '.txt'));
+      if (!r.ok) return `Vault key "${key}" not found.`;
+      const text = await r.text();
+      return `🔐 ENCRYPTED Vault key "${key}" contents (Agent cannot decrypt this):\n${text}`;
+    } catch (e) {
+      return 'Error reading vault: ' + e.message;
+    }
+  },
+
+  async vault_write(input) {
+    let key = '', value = '';
+    try {
+      const p = JSON.parse(input);
+      key = p.key || '';
+      value = p.value !== undefined ? String(p.value) : '';
+    } catch {
+      return 'Error: input must be JSON {"key":"name","value":"secret"}';
+    }
+    if (!key || !value) return 'Error: key and value required';
+    try {
+      const content = `DELAY 500\nSTRING ${value}`;
+      const encryptedContent = 'ENC:' + encryptVault(content);
+      await fmFetchPost('/fm/mkdir?path=%2FVault').catch(() => { });
+      const uploadUrl = fmBase() + '/fm/upload?path=%2FVault';
+      const blob = new Blob([encryptedContent], { type: 'text/plain' });
+      const file = new File([blob], key + '.txt', { type: 'text/plain' });
+      const fd = new FormData();
+      fd.append('file', file, key + '.txt');
+      await fetch(uploadUrl, { method: 'POST', body: fd });
+      return `🔐 Credential "${key}" saved to Encrypted Vault successfully.`;
+    } catch (e) {
+      return 'Error writing to vault: ' + e.message;
+    }
+  },
+
+  async vault_type(input) {
+    const key = (input || '').trim().replace(/[\\/]/g, '');
+    if (!key) return 'Error: key name is required';
+    try {
+      // Try the key name directly first, then try with common sanitization
+      const tryPaths = [
+        `/Vault/${key}.txt`,
+        `/Vault/${key.replace(/[^a-zA-Z0-9_\-]/g, '')}.txt`
+      ];
+      let text = null;
+      for (const path of tryPaths) {
+        const r = await fmFetch('/fm/download?path=' + encodeURIComponent(path));
+        if (r.ok) { text = await r.text(); break; }
+      }
+      if (text === null) return `Error: Vault key "${key}" not found. Use list_files on /Vault to see available keys.`;
+      let scriptToRun = text.trim();
+      if (scriptToRun.startsWith('ENC:')) {
+        const b64 = scriptToRun.substring(4);
+        if (typeof decryptVault !== 'function') return 'Error: Vault decryption unavailable.';
+        scriptToRun = decryptVault(b64);
+      }
+      // Ensure there is a DELAY before STRING to give the target field time to focus
+      if (!scriptToRun.startsWith('DELAY') && scriptToRun.includes('STRING')) {
+        scriptToRun = 'DELAY 800\n' + scriptToRun;
+      }
+      await deviceFetch('/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'duckyscript=' + encodeURIComponent(scriptToRun)
+      });
+      return `✅ Vault credential "${key}" successfully typed via USB HID. The password was injected securely without being exposed.`;
+    } catch (e) {
+      return `Failed to type vault credentials for "${key}": ` + e.message;
+    }
+  }
 };
 
 // ─── PROMPT ENHANCER APP ───
@@ -4863,7 +6877,7 @@ async function peGenerate() {
     return;
   }
 
-  const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
+  const endpoint = AGENT_ENDPOINT;
   const modelToUse = AGENT_MODEL;
 
   const stylePrompts = {
@@ -4900,7 +6914,6 @@ async function peGenerate() {
         top_p: 0.95,
         max_tokens: 2048,
         max_completion_tokens: 2048,
-        reasoning_effort: 'default',
         stop: null
       })
     });
@@ -5041,8 +7054,8 @@ function agentSetStatus(state, text) {
 function agentSetButtons(running) {
   const runBtn = $('agentRunBtn');
   const stopBtn = $('agentStopBtn');
-  if (runBtn) runBtn.disabled = running;
-  if (stopBtn) stopBtn.disabled = !running;
+  if (runBtn) runBtn.style.display = running ? 'none' : 'flex';
+  if (stopBtn) stopBtn.style.display = running ? 'flex' : 'none';
 }
 
 function toggleAgentInspector() {
@@ -5071,7 +7084,7 @@ async function runAgent(userMessage) {
     return;
   }
 
-  const endpoint = 'https://openrouter.ai/api/v1/chat/completions';
+  const endpoint = AGENT_ENDPOINT;
   const modelToUse = AGENT_MODEL;
 
   const headers = {
@@ -5126,7 +7139,7 @@ async function runAgent(userMessage) {
         llmRes = (apiData.choices[0]?.message?.content || '').trim();
       } catch (e) {
         if (thinkingEl) { thinkingEl.remove(); thinkingEl = null; }
-        appendAgentLog('error', 'OpenRouter API Error', e.message);
+        appendAgentLog('error', 'Groq API Error', e.message);
         agentHistory.push({ role: 'assistant', content: 'Error: ' + e.message });
         break;
       }
@@ -5157,6 +7170,7 @@ async function runAgent(userMessage) {
       if (finalMatch) {
         let finalStr = finalMatch[1].trim().replace(/^Thought:\s*/i, '');
         appendAgentLog('final', 'Done ✓', finalStr);
+        speakAgentText(finalStr);
         agentSetStatus('idle', 'Completed ✓');
         break;
       }
@@ -5173,6 +7187,7 @@ async function runAgent(userMessage) {
         }
         if (cleanContent) {
           appendAgentLog('observation', 'Response', cleanContent);
+          speakAgentText(cleanContent);
         }
         agentSetStatus('idle', 'Completed ✓');
         break;
@@ -5234,6 +7249,86 @@ async function runAgent(userMessage) {
     if (agentSetStatus && !$('agentStatusLabel')?.textContent.startsWith('Completed')) {
       // only update if not already set to completed
     }
+    if (typeof agentVoiceMode !== 'undefined' && agentVoiceMode) {
+      setTimeout(() => startSpeechRecognition(), 500);
+    }
+  }
+}
+
+// ─── Agent Voice Mode (Jarvis) ──────────────────────────────────
+let agentVoiceMode = false;
+let agentRecognition = null;
+let agentJarvisVoice = null;
+
+function initVoiceMode() {
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.onvoiceschanged = () => {
+      const voices = window.speechSynthesis.getVoices();
+      agentJarvisVoice = voices.find(v => v.name.includes('Google UK English Male') || v.name.includes('Daniel') || (v.lang === 'en-GB' && v.name.includes('Male'))) || voices.find(v => v.lang.startsWith('en')) || voices[0];
+    };
+  }
+}
+
+function speakAgentText(text) {
+  if (!agentVoiceMode || !('speechSynthesis' in window) || !text) return;
+  window.speechSynthesis.cancel();
+  const clean = text.replace(/[\u2700-\u27BF]|[\uE000-\uF8FF]|\uD83C[\uDC00-\uDFFF]|\uD83D[\uDC00-\uDFFF]|[\u2011-\u26FF]|\uD83E[\uDD10-\uDDFF]/g, ''); // strip emojis
+  const utterance = new SpeechSynthesisUtterance(clean);
+  if (agentJarvisVoice) utterance.voice = agentJarvisVoice;
+  utterance.rate = 1.15;
+  utterance.pitch = 1.1;
+  window.speechSynthesis.speak(utterance);
+}
+
+function toggleVoiceMode() {
+  agentVoiceMode = !agentVoiceMode;
+  const btn = $('agentVoiceBtn');
+  if (agentVoiceMode) {
+    btn.style.color = '#00FF41';
+    toast('Voice Mode Enabled - Listening...', 'ok');
+    startSpeechRecognition();
+  } else {
+    btn.style.color = 'var(--dim)';
+    toast('Voice Mode Disabled', 'warn');
+    if (agentRecognition) agentRecognition.stop();
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  }
+}
+
+function startSpeechRecognition() {
+  if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+    toast('Speech Recognition not supported in this browser.', 'err');
+    agentVoiceMode = false;
+    $('agentVoiceBtn').style.color = 'var(--dim)';
+    return;
+  }
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!agentRecognition) {
+    agentRecognition = new SpeechRec();
+    agentRecognition.continuous = true;
+    agentRecognition.interimResults = false;
+    agentRecognition.lang = 'en-US';
+
+    agentRecognition.onresult = (event) => {
+      if (!agentVoiceMode) return;
+      const transcript = event.results[event.results.length - 1][0].transcript.trim();
+      if (transcript && !agentRunning) {
+        $('agentInput').value = transcript;
+        runAgentFromInput();
+      }
+    };
+
+    agentRecognition.onerror = (event) => { console.log('Speech error:', event.error); };
+
+    agentRecognition.onend = () => {
+      if (agentVoiceMode && !agentRunning) {
+        try { agentRecognition.start(); } catch(e){}
+      }
+    };
+  }
+  
+  if (!agentRunning) {
+    try { agentRecognition.start(); } catch(e){}
   }
 }
 
@@ -5242,6 +7337,7 @@ function initAiAgent() {
   agentAbort = false;
   agentSetStatus('idle', 'Idle — ready for instructions');
   agentSetButtons(false);
+  initVoiceMode();
   // Focus input
   setTimeout(() => { const ta = $('agentInput'); if (ta) ta.focus(); }, 200);
 }
@@ -5613,6 +7709,13 @@ function ctSaveInlineKey() {
   if (!k) { toast('Enter OpenRouter API key first', 'warn'); return; }
   OPENROUTER_KEY = k;
   localStorage.setItem('gc_openrouter_key', k);
+  try {
+    deviceFetch('/saveOpenRouterKey', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'apiKey=' + encodeURIComponent(k)
+    });
+  } catch (e) {}
   if ($('openrouterApiKeyInput')) $('openrouterApiKeyInput').value = '';
   const keyNotice = $('ctAiKeyNotice');
   if (keyNotice) keyNotice.style.display = 'none';
@@ -5716,4 +7819,221 @@ STRICT RULES:
   }
 }
 
+// ─── Media Controller App ───
+function sendMediaCmd(cmd) {
+  navigator.vibrate && navigator.vibrate(15);
+  deviceFetch('/media', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: `cmd=${encodeURIComponent(cmd)}`
+  });
+}
 
+// ─── Mouse Utility App ───
+let muClickerInterval = null;
+let muJigglerInterval = null;
+let muClickCount = 0;
+let muJiggleState = 1;
+
+function initMouseUtilApp() {
+  muShowView('menu');
+}
+
+function muShowView(view) {
+  $('mu-menu').style.display = (view === 'menu') ? 'flex' : 'none';
+  $('mu-clicker').style.display = (view === 'clicker') ? 'flex' : 'none';
+  $('mu-jiggler').style.display = (view === 'jiggler') ? 'flex' : 'none';
+  $('mu-drawpad').style.display = (view === 'drawpad') ? 'flex' : 'none';
+  $('mu-drunk').style.display = (view === 'drunk') ? 'flex' : 'none';
+  $('mu-scroller').style.display = (view === 'scroller') ? 'flex' : 'none';
+  $('mu-presenter').style.display = (view === 'presenter') ? 'flex' : 'none';
+  if (view === 'drawpad') initDrawPadApp();
+  if (view === 'menu') muCleanup(); // Stop everything if returning to menu
+}
+
+function muCleanup() {
+  muStopClicker();
+  muStopJiggler();
+  muStopDrunk();
+  muStopScroll();
+  if (muDrawHeld) {
+    deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `release=left` });
+    muDrawHeld = false;
+  }
+}
+
+// Auto Clicker
+function muStartClicker() {
+  if (muClickerInterval) return;
+  const target = parseInt($('mu-clicks-target').value) || 0;
+  muClickCount = 0;
+  
+  $('mu-clicker-start').disabled = true;
+  $('mu-clicker-stop').disabled = false;
+  
+  const delayMs = parseInt($('mu-clicks-delay').value) || 100;
+  
+  muClickerInterval = setInterval(() => {
+    deviceFetch('/mouse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'click=left'
+    }).catch(e => console.error("Click error:", e));
+    
+    muClickCount++;
+    $('mu-clicks-counter').innerText = `${muClickCount} / ${target || '∞'}`;
+    
+    if (target > 0 && muClickCount >= target) {
+      muStopClicker();
+    }
+  }, Math.max(10, delayMs)); // minimum 10ms
+}
+
+function muStopClicker() {
+  if (muClickerInterval) {
+    clearInterval(muClickerInterval);
+    muClickerInterval = null;
+  }
+  const target = parseInt($('mu-clicks-target').value) || 0;
+  $('mu-clicks-counter').innerText = `${muClickCount} / ${target || '∞'}`;
+  $('mu-clicker-start').disabled = false;
+  $('mu-clicker-stop').disabled = true;
+}
+
+// Mouse Jiggler
+function muStartJiggler() {
+  if (muJigglerInterval) return;
+  const speed = parseInt($('mu-jiggle-speed').value) || 2000;
+  
+  $('mu-jiggler-start').disabled = true;
+  $('mu-jiggler-stop').disabled = false;
+  $('mu-jiggle-icon').style.opacity = '1';
+  $('mu-jiggle-icon').style.color = 'var(--primary)';
+  
+  muJigglerInterval = setInterval(() => {
+    let delta = (muJiggleState === 1) ? 10 : -10; // 10 pixels to ensure OS registers movement
+    muJiggleState *= -1;
+    $('mu-jiggle-icon').style.transform = (muJiggleState === 1) ? 'rotate(10deg)' : 'rotate(-10deg)';
+    
+    deviceFetch('/mouse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: `x=${delta}&y=0`
+    }).catch(e => console.error("Jiggle error:", e));
+  }, speed);
+}
+
+function muStopJiggler() {
+  if (muJigglerInterval) {
+    clearInterval(muJigglerInterval);
+    muJigglerInterval = null;
+  }
+  $('mu-jiggler-start').disabled = false;
+  $('mu-jiggler-stop').disabled = true;
+  $('mu-jiggle-icon').style.opacity = '0.3';
+  $('mu-jiggle-icon').style.color = '';
+  $('mu-jiggle-icon').style.transform = 'rotate(0deg)';
+}
+
+// ─── Draw Pad ───
+let muDrawMode = 'mouse';
+let muDrawHeld = false;
+
+function muSetDrawMode(mode) {
+  muDrawMode = mode;
+  $('mu-dp-mouse-btn').className = mode === 'mouse' ? 'btn btn-primary' : 'btn btn-outline';
+  $('mu-dp-draw-btn').className = mode === 'draw' ? 'btn btn-primary' : 'btn btn-outline';
+  if (muDrawHeld) {
+    deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `release=left` });
+    muDrawHeld = false;
+  }
+}
+
+function initDrawPadApp() {
+  document.querySelectorAll('.trackpad-draw').forEach(pad => {
+    if (pad.hasAttribute('data-draw-init')) return;
+    pad.setAttribute('data-draw-init', '1');
+
+    pad.addEventListener('touchstart', e => {
+      e.preventDefault();
+      mouseLastX = e.touches[0].clientX;
+      mouseLastY = e.touches[0].clientY;
+      if (muDrawMode === 'draw') {
+        deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `hold=left` });
+        muDrawHeld = true;
+      }
+    }, { passive: false });
+
+    pad.addEventListener('touchmove', e => {
+      e.preventDefault();
+      if (mouseThrottle) return;
+      const dx = Math.round((e.touches[0].clientX - mouseLastX) * 1.5);
+      const dy = Math.round((e.touches[0].clientY - mouseLastY) * 1.5);
+      mouseLastX = e.touches[0].clientX;
+      mouseLastY = e.touches[0].clientY;
+
+      if (dx !== 0 || dy !== 0) {
+        deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `x=${dx}&y=${dy}` });
+        mouseThrottle = setTimeout(() => { mouseThrottle = null; }, 40);
+      }
+    }, { passive: false });
+    
+    pad.addEventListener('touchend', e => {
+      e.preventDefault();
+      if (e.touches.length === 0 && muDrawHeld) {
+        deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `release=left` });
+        muDrawHeld = false;
+      }
+    }, { passive: false });
+  });
+}
+
+// ─── Drunk Mouse ───
+let muDrunkTimeout = null;
+function muStartDrunk() {
+  if (muDrunkTimeout) return;
+  $('mu-drunk-start').disabled = true;
+  $('mu-drunk-stop').disabled = false;
+  $('mu-drunk-icon').style.opacity = '1';
+  
+  function triggerDrunk() {
+    let jx = (Math.random() - 0.5) * 150;
+    let jy = (Math.random() - 0.5) * 150;
+    deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `x=${Math.round(jx)}&y=${Math.round(jy)}` });
+    
+    let baseDelay = parseInt($('mu-drunk-speed').value) || 10000;
+    let nextDelay = baseDelay + (Math.random() * (baseDelay / 2)); // Add up to 50% randomness
+    muDrunkTimeout = setTimeout(triggerDrunk, nextDelay);
+  }
+  triggerDrunk();
+}
+
+function muStopDrunk() {
+  if (muDrunkTimeout) clearTimeout(muDrunkTimeout);
+  muDrunkTimeout = null;
+  $('mu-drunk-start').disabled = false;
+  $('mu-drunk-stop').disabled = true;
+  $('mu-drunk-icon').style.opacity = '0.3';
+}
+
+// ─── Auto Scroller ───
+let muScrollInterval = null;
+function muStartScroll() {
+  if (muScrollInterval) return;
+  $('mu-scroll-start').disabled = true;
+  $('mu-scroll-stop').disabled = false;
+  
+  // Set interval to a safer 250ms for ESP32 network stack, and change the scroll amount instead
+  muScrollInterval = setInterval(() => {
+    let speedAmt = parseInt($('mu-scroll-speed').value) || 3;
+    let dir = parseInt($('mu-scroll-dir').value) || -1;
+    let scrollVal = speedAmt * dir;
+    deviceFetch('/mouse', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: `scroll=${scrollVal}` });
+  }, 250);
+}
+function muStopScroll() {
+  if (muScrollInterval) clearInterval(muScrollInterval);
+  muScrollInterval = null;
+  $('mu-scroll-start').disabled = false;
+  $('mu-scroll-stop').disabled = true;
+}

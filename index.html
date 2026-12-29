@@ -2,14 +2,72 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0a0a0a">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="GhostChip">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>GhostChip</title>
 <link rel="manifest" href="manifest.json">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=20260509-fm4">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<!-- Apply saved theme before first paint to avoid a color flash -->
+<script>try{var t=localStorage.getItem('gc_theme');if(t)document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=20261223-pwa3">
+<style>
+/* ── Marauder Page ─────────────────────────────────────────── */
+.mar-btn {
+  display:inline-flex; align-items:center; gap:6px;
+  padding:7px 12px; border-radius:10px; border:none; cursor:pointer;
+  font-family:var(--mono); font-size:0.72rem; font-weight:700;
+  letter-spacing:.04em; transition:all .15s; white-space:nowrap;
+}
+.mar-btn:active { transform:scale(.96); }
+.mar-btn-scan {
+  background:linear-gradient(135deg,#00c8ff22,#0066ff22);
+  color:#00c8ff; border:1px solid rgba(0,200,255,0.3);
+  box-shadow:0 2px 10px rgba(0,200,255,0.15);
+}
+.mar-btn-scan:hover { background:linear-gradient(135deg,#00c8ff33,#0066ff33); box-shadow:0 4px 16px rgba(0,200,255,0.28); }
+.mar-btn-stop {
+  background:linear-gradient(135deg,#1a0a0a,#2a0808);
+  color:#ff4444; border:1px solid rgba(255,68,68,0.35);
+  box-shadow:0 2px 10px rgba(255,68,68,0.15);
+}
+.mar-btn-stop:hover { box-shadow:0 4px 16px rgba(255,68,68,0.3); }
+.mar-btn-spam {
+  background:linear-gradient(135deg,#1a0a2e,#2d0060);
+  color:#c084fc; border:1px solid rgba(192,132,252,0.3);
+  box-shadow:0 2px 10px rgba(192,132,252,0.12);
+}
+.mar-btn-spam:hover { box-shadow:0 4px 16px rgba(192,132,252,0.25); }
+.mar-btn-capture {
+  background:linear-gradient(135deg,#001a0a,#003318);
+  color:#4ade80; border:1px solid rgba(74,222,128,0.3);
+  box-shadow:0 2px 10px rgba(74,222,128,0.12);
+}
+.mar-btn-capture:hover { box-shadow:0 4px 16px rgba(74,222,128,0.25); }
+.mar-btn-portal {
+  background:linear-gradient(135deg,#1a1000,#332200);
+  color:#fbbf24; border:1px solid rgba(251,191,36,0.3);
+  box-shadow:0 2px 10px rgba(251,191,36,0.12);
+}
+.mar-btn-portal:hover { box-shadow:0 4px 16px rgba(251,191,36,0.25); }
+.mar-ap-row {
+  display:flex; align-items:center; gap:10px;
+  padding:5px 8px; border-radius:7px; cursor:pointer;
+  transition:background .12s;
+  border:1px solid transparent;
+}
+.mar-ap-row:hover { background:rgba(255,255,255,0.04); border-color:var(--b1); }
+.mar-ap-row.selected { background:rgba(0,200,255,0.08); border-color:rgba(0,200,255,0.3); }
+.mar-ap-ssid { font-weight:700; color:var(--white); font-size:0.78rem; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mar-ap-bssid { font-family:var(--mono); font-size:0.63rem; color:var(--dim2); }
+.mar-ap-rssi { font-family:var(--mono); font-size:0.68rem; font-weight:700; min-width:42px; text-align:right; }
+.mar-ap-ch { font-family:var(--mono); font-size:0.63rem; color:var(--dim2); min-width:30px; }
+</style>
 </head>
 <body>
 
@@ -179,13 +237,23 @@
   <header class="topbar">
     <div class="topbar-left">
       <div class="conn-dot" id="connDot"></div>
-      <span class="topbar-brand">GhostChip</span>
+      <div style="display:flex; align-items:baseline; gap:6px;">
+        <span class="topbar-brand">GhostChip</span>
+        <span style="font-size:0.65rem; color:var(--dim); font-weight:600; letter-spacing:1px; font-family:var(--font); text-transform:uppercase;">| GAMKERS</span>
+      </div>
     </div>
     <div class="topbar-right">
       <span class="topbar-ip" id="topIp">ghostchip.local</span>
       <button class="icon-btn" onclick="showSettings()" title="Settings"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
     </div>
   </header>
+
+  <!-- SD card warning (shown when no card is detected) -->
+  <div id="sdBanner" class="sd-banner" hidden>
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+    <span>No SD card detected — file manager, autorun &amp; SD-based features are unavailable.</span>
+    <button class="sd-banner-x" onclick="this.parentElement.hidden=true" aria-label="Dismiss">✕</button>
+  </div>
 
   <!-- ══ PAGES ══ -->
   <main class="pages">
@@ -238,10 +306,20 @@
             <span class="line-count" id="lineCount">0 lines</span>
           </div>
           <div class="toolbar-actions">
+            <button class="icon-btn sm" onclick="saveAutorunScript()" title="Set as Auto-Run on Boot" style="color:var(--red); border-color:rgba(255,68,68,0.3); background:rgba(255,68,68,0.1);">AUTORUN</button>
             <button class="icon-btn sm history-btn" id="historyBtn" onclick="showHistoryModal()" title="Version History">🕒</button>
             <button class="icon-btn sm star-btn" id="starBtn" onclick="showAddFavModal()" title="Add to Favourites">⭐</button>
             <button class="icon-btn sm" onclick="document.getElementById('fileIn').click()" title="Open">OPEN</button>
             <button class="icon-btn sm save-btn" onclick="showSaveModal()" title="Save to Device">SAVE</button>
+            <div style="position:relative; display:inline-block;">
+              <button class="icon-btn sm" onclick="toggleBtnMenu(event)" title="Save current script to a button action">→BTN</button>
+              <div id="btnAssignMenu" style="display:none; position:absolute; right:0; top:120%; z-index:60; background:var(--s2,#15151f); border:1px solid var(--b1,#333); border-radius:8px; padding:6px; min-width:170px; box-shadow:0 8px 24px rgba(0,0,0,0.45);">
+                <button class="icon-btn sm" style="display:block; width:100%; margin-bottom:5px; color:#3b82f6; border-color:rgba(59,130,246,0.4);" onclick="saveToButton('single')">● Single press (blue)</button>
+                <button class="icon-btn sm" style="display:block; width:100%; margin-bottom:5px; color:#ef4444; border-color:rgba(239,68,68,0.4);" onclick="saveToButton('double')">● Double press (red)</button>
+                <button class="icon-btn sm" style="display:block; width:100%; margin-bottom:5px; color:#22c55e; border-color:rgba(34,197,94,0.4);" onclick="saveToButton('triple')">● Triple press (green)</button>
+                <button class="icon-btn sm" style="display:block; width:100%; color:#a855f7; border-color:rgba(168,85,247,0.4);" onclick="saveToButton('long')">● Long press (purple)</button>
+              </div>
+            </div>
             <button class="icon-btn sm" onclick="clearEditor()" title="Clear Editor">CLR</button>
           </div>
         </div>
@@ -290,6 +368,9 @@
         <button class="btn btn-execute" id="runBtn" onclick="runScript()">
           <span class="btn-icon">▶</span> EXECUTE
         </button>
+        <button class="btn btn-abort" id="abortBtn" onclick="abortScript()">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg> ABORT
+        </button>
         <button class="btn btn-simulate" onclick="simulatePayload()" title="Simulate">SIM</button>
       </div>
 
@@ -316,74 +397,177 @@
         <!-- Scan Mode Tabs -->
         <div class="pro-scan-segmented">
           <button class="seg pro-scan-seg-btn active" id="seg-wifi" onclick="switchScan('wifi')">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
-            <span>WiFi Networks</span>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
           </button>
           <button class="seg pro-scan-seg-btn" id="seg-ble" onclick="switchScan('ble')">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
-            <span>BLE Devices</span>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
           </button>
           <button class="seg pro-scan-seg-btn" id="seg-deauth" onclick="switchScan('deauth')">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            <span>Deauth Monitor</span>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           </button>
         </div>
 
         <!-- WiFi Panel -->
         <div class="scan-panel active" id="scan-wifi">
-          <button class="pro-scan-action-btn" onclick="scanWifi()">
-            📡 INITIATE WIFI SPECTRUM SCAN
+          <button class="pro-scan-action-btn" id="wifiScanBtn" onclick="scanWifi()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+            <span>Scan 2.4GHz Spectrum</span>
           </button>
+
+          <!-- List / Spectrum / Probes view toggle -->
+          <div class="wifi-viewtoggle wv-3" id="wifiViewToggle">
+            <span class="wv-pill"></span>
+            <button id="wv-list" class="on" onclick="setWifiView('list')">List</button>
+            <button id="wv-spectrum" onclick="setWifiView('spectrum')">Spectrum</button>
+            <button id="wv-probe" onclick="setWifiView('probe')">Probes</button>
+          </div>
+
+          <!-- Scanning animation -->
+          <div id="wifiScanning" class="scan-radar" hidden>
+            <div class="radar-rings"><i></i><i></i><i></i><span class="radar-sweep"></span></div>
+            <div class="radar-label">Sweeping 2.4GHz…</div>
+          </div>
+
+          <!-- Spectrum graph -->
+          <div id="wifiSpectrum" class="wifi-spectrum" hidden></div>
+
+          <!-- Results list -->
           <div id="wifiResults" class="results-list">
             <div class="pro-radar-box">
-              <div class="pro-radar-icon">📡</div>
+              <div class="pro-radar-icon">
+                <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="var(--g)" stroke-width="1.6"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+              </div>
               <div style="font-weight:700; color:var(--white); margin-bottom:4px;">No Networks Discovered</div>
-              <div style="font-size:0.72rem; color:var(--dim);">Tap button above to scan 2.4GHz spectrum</div>
+              <div style="font-size:0.72rem; color:var(--dim);">Tap scan to map the 2.4GHz spectrum</div>
+            </div>
+          </div>
+
+          <!-- Probe Requests view -->
+          <div id="wifiProbe" hidden>
+            <div style="background:rgba(var(--accentRGB),0.08); border:.5px solid rgba(var(--accentRGB),0.25); border-radius:12px; padding:10px 13px; margin-bottom:12px; font-size:0.74rem; color:var(--dim); line-height:1.5;">
+              Passively listens for <strong style="color:var(--white)">probe requests</strong> — the networks nearby phones &amp; laptops are searching for. Receive-only, on the current channel.
+            </div>
+            <div style="display:flex; gap:8px; margin-bottom:12px;">
+              <button class="pro-scan-action-btn" id="probeStartBtn" style="margin-bottom:0; flex:1; background:rgb(var(--accentRGB)); color:#07080a; box-shadow:0 8px 22px rgba(var(--accentRGB),0.3); font-size:0.75rem;" onclick="startProbe()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg><span>Start Listening</span>
+              </button>
+              <button class="btn btn-danger-sm" style="padding:0 16px; font-weight:700; border-radius:12px;" onclick="stopProbe()">Stop</button>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <span style="font-family:var(--mono); font-size:0.7rem; color:var(--dim); text-transform:uppercase; letter-spacing:.08em;">Captured Probes <span id="probeCount" style="color:var(--g)">0</span></span>
+              <button class="btn btn-ghost" style="padding:5px 12px; font-size:0.7rem;" onclick="clearProbe()">Clear</button>
+            </div>
+            <div id="probeResults" class="results-list">
+              <div class="pro-radar-box">
+                <div class="pro-radar-icon"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--g)" stroke-width="1.6"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></div>
+                <div style="font-weight:700; color:var(--white); margin-bottom:4px;">No probes yet</div>
+                <div style="font-size:0.72rem; color:var(--dim);">Tap Start Listening to capture probe requests</div>
+              </div>
             </div>
           </div>
         </div>
 
         <!-- BLE Panel -->
         <div class="scan-panel" id="scan-ble">
-          <button class="pro-scan-action-btn" style="background: linear-gradient(135deg, #7c3aed, #4c1d95); color: #fff; box-shadow: 0 4px 20px rgba(124,58,237,0.3);" onclick="scanBle()">
+          <button class="pro-scan-action-btn" id="bleScanBtn" style="background:#8b5cf6; color: #fff; box-shadow: 0 8px 22px rgba(139,92,246,0.3);" onclick="scanBle()">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
             <span>DISCOVER BLE BLUETOOTH DEVICES</span>
           </button>
+
+          <!-- BLE scanning animation -->
+          <div id="bleScanning" class="scan-radar ble" hidden>
+            <div class="ble-orbit">
+              <span class="ble-core"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="2"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg></span>
+              <i class="ble-ring"></i><i class="ble-ring"></i><i class="ble-ring"></i>
+              <b class="ble-dot d1"></b><b class="ble-dot d2"></b><b class="ble-dot d3"></b>
+            </div>
+            <div class="radar-label" style="color:#a78bfa">Listening for BLE advertisements…</div>
+          </div>
+
+          <!-- Threat / category summary -->
+          <div id="bleSummary" class="ble-summary" hidden></div>
+
           <div id="bleResults" class="results-list">
             <div class="pro-radar-box" style="border-color: rgba(124,58,237,0.25);">
               <div class="pro-radar-icon">
                 <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="#a78bfa" stroke-width="1.5"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
               </div>
               <div style="font-weight:700; color:var(--white); margin-bottom:4px;">No BLE Devices Found</div>
-              <div style="font-size:0.72rem; color:var(--dim);">Tap button above to scan Bluetooth Low Energy beacon frames</div>
+              <div style="font-size:0.72rem; color:var(--dim);">Scans for AirTags, Flipper Zero, trackers, cameras &amp; more</div>
             </div>
           </div>
         </div>
 
-        <!-- Deauth Panel -->
+        <!-- Unified 802.11 Deauth Suite Panel -->
         <div class="scan-panel" id="scan-deauth">
-          <div class="deauth-controls" style="display:flex; gap:10px; margin-bottom:12px;">
-            <button class="pro-scan-action-btn" style="margin-bottom:0; flex:1; background: linear-gradient(135deg, #00ff41, #00cc33); color:#000; box-shadow: 0 4px 20px rgba(0,255,65,0.3);" onclick="deauthStart()">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-              <span>Start Passive Monitor</span>
-            </button>
-            <button class="btn btn-danger-sm" style="padding: 0 20px; font-weight:700; border-radius:12px;" onclick="deauthStop()">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
-              <span>Stop</span>
-            </button>
+
+          <!-- ─── SECTION 1: PASSIVE MONITOR ─── -->
+          <div style="margin-bottom:14px;">
+            <div style="display:flex; align-items:center; gap:8px; margin-bottom:8px;">
+              <div class="dd-dot" id="ddDot"></div>
+              <span style="font-family:var(--mono); font-size:0.72rem; font-weight:700; color:var(--dim); text-transform:uppercase; letter-spacing:0.08em;">Passive Monitor</span>
+              <span id="ddLabel" style="font-family:var(--mono); font-size:0.7rem; color:var(--dim); margin-left:auto;">Stopped</span>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button class="pro-scan-action-btn" style="margin-bottom:0; flex:1; background:rgb(var(--accentRGB)); color:#07080a; box-shadow:0 8px 22px rgba(var(--accentRGB),0.3); font-size:0.73rem;" onclick="deauthStart()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                <span>Start Monitoring</span>
+              </button>
+              <button class="btn btn-danger-sm" style="padding:0 16px; font-weight:700; border-radius:12px; font-size:0.7rem;" onclick="deauthStop()">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                Stop
+              </button>
+            </div>
           </div>
-          <div class="deauth-status" style="background:var(--s2); padding:8px 12px; border-radius:8px; border:1px solid var(--b1); display:flex; align-items:center; gap:8px; margin-bottom:12px;">
-            <div class="dd-dot" id="ddDot"></div>
-            <span id="ddLabel" style="font-family:var(--mono); font-size:0.75rem; font-weight:700;">Stopped</span>
+
+          <!-- Divider -->
+          <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px;">
+            <div style="flex:1; height:1px; background:var(--b1);"></div>
+            <span style="font-size:0.63rem; color:var(--dim2); font-family:var(--mono); text-transform:uppercase; letter-spacing:0.1em;">Active Testing</span>
+            <div style="flex:1; height:1px; background:var(--b1);"></div>
           </div>
-          <div id="deauthLog" class="terminal deauth-log" style="min-height:220px; background:var(--bg); border:1px solid var(--b1); border-radius:10px; padding:12px; font-family:var(--mono); font-size:0.72rem; color:var(--g);">
-            <span class="t-dim">// Passive 802.11 deauthentication frame detector initialized</span>
+
+          <!-- ─── SECTION 2: ACTIVE TESTING (GATED) ─── -->
+          <div id="wifitestingPanel">
+            <!-- Legal disclaimer -->
+            <div style="background:rgba(239,68,68,0.1); border:1px solid rgba(239,68,68,0.4); border-radius:8px; padding:8px 12px; margin-bottom:10px;">
+              <div style="font-size:0.65rem; font-family:var(--mono); color:#fca5a5; line-height:1.55;">
+                ⚖️ <strong style="color:#ef4444;">AUTHORIZED USE ONLY</strong> — Only target networks you own or have written authorization to test. Unauthorized deauthentication is a criminal offense.
+              </div>
+            </div>
+
+            <!-- Testing status row -->
+            <div style="display:flex; align-items:center; justify-content:space-between; background:var(--s2); padding:7px 12px; border-radius:8px; border:1px solid var(--b1); margin-bottom:10px;">
+              <div style="display:flex; align-items:center; gap:7px;">
+                <div class="dd-dot" id="wtDot"></div>
+                <span id="wtLabel" style="font-family:var(--mono); font-size:0.72rem; font-weight:700;">Idle</span>
+              </div>
+              <div style="font-family:var(--mono); font-size:0.68rem; color:var(--dim);">TX Frames: <span id="wtFrames" style="color:var(--g); font-weight:700;">0</span></div>
+            </div>
+
+            <!-- Testing buttons -->
+            <div style="display:flex; gap:8px; margin-bottom:10px;">
+              <button class="pro-scan-action-btn" style="margin-bottom:0; flex:1; background:#ef4444; color:#fff; box-shadow:0 8px 22px rgba(239,68,68,0.3); font-size:0.73rem;" onclick="wifitestingStart()">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                <span>Arm &amp; Start Test</span>
+              </button>
+              <button class="btn btn-danger-sm" style="padding:0 14px; font-weight:700; border-radius:12px; font-size:0.7rem;" onclick="wifitestingStop()">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                Stop
+              </button>
+            </div>
           </div>
+
+          <!-- Shared log terminal -->
+          <div id="deauthLog" class="terminal deauth-log" style="background:var(--bg); border:1px solid var(--b1); border-radius:10px; padding:12px; font-family:var(--mono); font-size:0.72rem; color:var(--g); min-height:180px; max-height:220px; overflow-y:auto;">
+            <span class="t-dim">// 802.11 Deauth Suite ready — use Monitor to detect attacks, Active Testing to test your own network</span>
+          </div>
+
         </div>
       </div>
     </section>
 
-    <!-- ── PAGE: AI GENERATOR ── -->
+
     <section class="page" id="page-ai">
       <div class="card pro-ai-card">
         <!-- Header -->
@@ -534,25 +718,292 @@
     <!-- ── PAGE: TOOLS ── -->
     <section class="page" id="page-tools">
       <div class="section-head"><h2>Tools</h2></div>
+      <div class="tool-section-label">AI &amp; Payloads</div>
       <div class="tool-grid">
-        <button class="tool-app" onclick="openTool('constructor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg><span>Script Builder</span></button>
-        <button class="tool-app" onclick="openTool('neopixel')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg><span>NeoPixel</span></button>
-        <button class="tool-app" onclick="location.href='flasher.html'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg><span>Firmware</span></button>
-        <button class="tool-app" onclick="openTool('devinfo')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg><span>Device Info</span></button>
-        <button class="tool-app" onclick="simulatePayload()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg><span>Simulator</span></button>
-        <button class="tool-app" onclick="location.href='documents.html'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>User Guide</span></button>
-        <button class="tool-app" onclick="openTool('keyboard')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2" ry="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg><span>Live Keyboard</span></button>
-        <button class="tool-app" onclick="openTool('filemanager'); fmNavigate(fmCurrentPath)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6a2 2 0 012-2h5l2 2h7a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M3 10h18"/></svg><span>File Manager</span></button>
-        <button class="tool-app" onclick="openTool('templates')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3H5a2 2 0 00-2 2v4a2 2 0 002 2h4a2 2 0 002-2V5a2 2 0 00-2-2zM19 3h-4a2 2 0 00-2 2v4a2 2 0 002 2h4a2 2 0 002-2V5a2 2 0 00-2-2zM9 13H5a2 2 0 00-2 2v4a2 2 0 002 2h4a2 2 0 002-2v-4a2 2 0 00-2-2zM17 13v3m0 3v.01M13 19h1m3 0h1"/></svg><span>Templates</span></button>
-        <button class="tool-app" onclick="openTool('assistant')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h6"/></svg><span>AI Assistant</span></button>
-        <button class="tool-app" onclick="openTool('favourites'); renderToolFavGrid()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span>Favourites</span></button>
-        <button class="tool-app" onclick="openTool('vault'); initVaultApp()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Vault</span></button>
-        <button class="tool-app" onclick="openTool('shortcuts'); initShortcutsApp()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>Shortcuts</span></button>
-        <button class="tool-app" onclick="openTool('recorder'); initMacroRecorder()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg><span>Action Recorder</span></button>
-        <button class="tool-app agent-tool-btn" onclick="openTool('aiagent'); initAiAgent()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a4 4 0 0 1 4 4v1h1a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V10a3 3 0 0 1 3-3h1V6a4 4 0 0 1 4-4z"/><circle cx="9" cy="13" r="1" fill="currentColor"/><circle cx="15" cy="13" r="1" fill="currentColor"/><path d="M9 17c1 1 5 1 6 0"/></svg><span>AI Agent</span></button>
-        <button class="tool-app prompt-enhancer-tool-btn" onclick="openTool('prompter'); initPromptEnhancer()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/><path d="M12 7v6M9 10h6"/></svg><span>Prompt Enhancer</span></button>
-        <button class="tool-app code-typer-tool-btn" onclick="openTool('codetyper'); initCodeTyper()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg><span>Code Typer</span></button>
+        <button class="tool-app" onclick="openTool('constructor')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg><span>Script Builder</span><small>Build automation sequences</small></button>
+        <button class="tool-app" onclick="openTool('templates')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 3H5a2 2 0 00-2 2v4a2 2 0 002 2h4a2 2 0 002-2V5a2 2 0 00-2-2zM19 3h-4a2 2 0 00-2 2v4a2 2 0 002 2h4a2 2 0 002-2V5a2 2 0 00-2-2zM9 13H5a2 2 0 00-2 2v4a2 2 0 002 2h4a2 2 0 002-2v-4a2 2 0 00-2-2zM17 13v3m0 3v.01M13 19h1m3 0h1"/></svg><span>Templates</span><small>Ready-made payloads</small></button>
+        <button class="tool-app" onclick="openTool('favourites'); renderToolFavGrid()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg><span>Favourites</span><small>Saved scripts & payloads</small></button>
+        <button class="tool-app" onclick="openTool('assistant')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M8 9h8"/><path d="M8 13h6"/></svg><span>AI Assistant</span><small>Chat with your GhostChip</small></button>
+        <button class="tool-app" onclick="openTool('aiagent'); initAiAgent()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a4 4 0 0 1 4 4v1h1a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V10a3 3 0 0 1 3-3h1V6a4 4 0 0 1 4-4z"/><circle cx="9" cy="13" r="1" fill="currentColor"/><circle cx="15" cy="13" r="1" fill="currentColor"/><path d="M9 17c1 1 5 1 6 0"/></svg><span>AI Agent</span><small>Autonomous device workflows</small></button>
+        <button class="tool-app" onclick="openTool('codetyper'); initCodeTyper()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg><span>Code Typer</span><small>Generate & type code with AI</small></button>
+        <button class="tool-app" onclick="openTool('recorder'); initMacroRecorder()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg><span>Action Recorder</span><small>Record & replay workflows</small></button>
+        <button class="tool-app" onclick="openTool('shortcuts'); initShortcutsApp()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg><span>Shortcuts</span><small>Quick system commands</small></button>
       </div>
+
+      <div class="tool-section-label">Input &amp; Control</div>
+      <div class="tool-grid">
+        <button class="tool-app" onclick="openTool('keyboard'); initMouseApp()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2" ry="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></svg><span>Live Keyboard</span><small>Type directly on target</small></button>
+        <button class="tool-app" onclick="openTool('mouse'); initMouseApp()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg><span>Remote Mouse</span><small>Control cursor remotely</small></button>
+        <button class="tool-app" onclick="openTool('terminal')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="6 9 9 12 6 15"/><line x1="12" y1="15" x2="16" y2="15"/></svg><span>Terminal</span><small>Run commands on target</small></button>
+        <button class="tool-app" onclick="openTool('mouseutil'); initMouseUtilApp()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a5 5 0 0 0-5 5v10a5 5 0 0 0 10 0V7a5 5 0 0 0-5-5z"/><line x1="12" y1="2" x2="12" y2="10"/><line x1="7" y1="10" x2="17" y2="10"/></svg><span>Mouse Utility</span><small>Jiggler, clicker & more</small></button>
+        <button class="tool-app" onclick="openTool('gamepad'); initGamepadApp()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 11v2m-2-1h4m10-2v.01m-2 1.99v.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg><span>Gamepad</span><small>Virtual game controller</small></button>
+        <button class="tool-app" onclick="openTool('media')"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg><span>Media Remote</span><small>Playback & volume control</small></button>
+      </div>
+
+      <div class="tool-section-label">Device &amp; System</div>
+      <div class="tool-grid">
+        <button class="tool-app" onclick="openTool('filemanager'); fmNavigate(fmCurrentPath)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6a2 2 0 012-2h5l2 2h7a2 2 0 012 2v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/><path d="M3 10h18"/></svg><span>File Manager</span><small>Browse device storage</small></button>
+        <button class="tool-app" onclick="openTool('vault'); initVaultApp()"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg><span>Vault</span><small>Encrypted credentials</small></button>
+        <button class="tool-app" onclick="openTool('neopixel')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg><span>NeoPixel</span><small>Control onboard LED</small></button>
+        <button class="tool-app" onclick="openTool('devinfo')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg><span>Device Info</span><small>Hardware diagnostics</small></button>
+        <button class="tool-app" onclick="simulatePayload()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg><span>Simulator</span><small>Preview payload output</small></button>
+        <button class="tool-app" onclick="location.href='flasher.html'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg><span>Firmware</span><small>Flash & update device</small></button>
+        <button class="tool-app" onclick="location.href='documents.html'"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>User Guide</span><small>Documentation & setup</small></button>
+      </div>
+      
+      <!-- Media Controller Panel -->
+      <div class="tool-panel" id="tool-media">
+        <div class="tool-panel-head"><h3>Media Remote</h3><button class="tool-back" onclick="closeTool('media')">Back</button></div>
+        <div style="display:flex; flex-direction:column; gap:15px; padding:20px; align-items:center;">
+          <button class="btn btn-primary btn-execute" style="width:100%; height:80px; font-size:1.5rem;" onclick="sendMediaCmd('play_pause')">⏯ Play / Pause</button>
+          
+          <div style="display:flex; gap:15px; width:100%;">
+            <button class="btn btn-outline" style="flex:1; height:70px; font-size:1.5rem;" onclick="sendMediaCmd('prev')">⏮ Prev</button>
+            <button class="btn btn-outline" style="flex:1; height:70px; font-size:1.5rem;" onclick="sendMediaCmd('next')">Next ⏭</button>
+          </div>
+          
+          <div style="display:flex; gap:15px; width:100%;">
+            <button class="btn btn-outline" style="flex:1; height:70px; font-size:1.5rem;" onclick="sendMediaCmd('vol_down')">🔉 Vol -</button>
+            <button class="btn btn-outline" style="flex:1; height:70px; font-size:1.5rem;" onclick="sendMediaCmd('vol_up')">🔊 Vol +</button>
+          </div>
+          
+          <button class="btn btn-danger-sm" style="width:100%; height:60px; font-size:1.2rem;" onclick="sendMediaCmd('mute')">🔇 Mute</button>
+        </div>
+      </div>
+      
+      <!-- Mouse Utility Panel -->
+      <div class="tool-panel" id="tool-mouseutil">
+        <div class="tool-panel-head">
+          <h3>Mouse Utility</h3>
+          <button class="tool-back" onclick="closeTool('mouseutil')">Back</button>
+        </div>
+        
+        <!-- Main Menu -->
+        <ul id="mu-menu" class="list-view">
+          <li class="list-item">
+            <a href="#" onclick="muShowView('clicker')" class="list-link">
+              <div class="list-left"><div class="list-icon">🖱</div><span>Auto Clicker</span></div>
+              <svg class="list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </a>
+          </li>
+          <li class="list-item">
+            <a href="#" onclick="muShowView('jiggler')" class="list-link">
+              <div class="list-left"><div class="list-icon">〰</div><span>Mouse Jiggler</span></div>
+              <svg class="list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </a>
+          </li>
+          <li class="list-item">
+            <a href="#" onclick="muShowView('drawpad')" class="list-link">
+              <div class="list-left"><div class="list-icon">✍️</div><span>Draw Pad</span></div>
+              <svg class="list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </a>
+          </li>
+          <li class="list-item">
+            <a href="#" onclick="muShowView('drunk')" class="list-link">
+              <div class="list-left"><div class="list-icon">🤪</div><span>Drunk Mouse</span></div>
+              <svg class="list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </a>
+          </li>
+          <li class="list-item">
+            <a href="#" onclick="muShowView('scroller')" class="list-link">
+              <div class="list-left"><div class="list-icon">📜</div><span>Auto-Scroller</span></div>
+              <svg class="list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </a>
+          </li>
+          <li class="list-item">
+            <a href="#" onclick="muShowView('presenter')" class="list-link">
+              <div class="list-left"><div class="list-icon">📽️</div><span>Presenter</span></div>
+              <svg class="list-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </a>
+          </li>
+        </ul>
+        
+        <!-- Auto Clicker View -->
+        <div id="mu-clicker" style="display:none; flex-direction:column; gap:15px; padding:15px;">
+          <button class="btn btn-secondary" onclick="muShowView('menu')">← Back to Menu</button>
+          <h4 style="text-align:center; color:var(--primary); margin:0;">Auto Clicker</h4>
+          
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <label style="font-size:1rem; color:var(--fg);">Target (0=∞):</label>
+              <input type="number" id="mu-clicks-target" class="form-control" value="0" min="0" style="width:120px; text-align:center;">
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <label style="font-size:1rem; color:var(--fg);">Delay (ms):</label>
+              <input type="number" id="mu-clicks-delay" class="form-control" value="100" min="10" style="width:120px; text-align:center;">
+            </div>
+          </div>
+          
+          <div style="text-align:center; font-size:2rem; margin:10px 0; color:var(--fg);" id="mu-clicks-counter">0 / ∞</div>
+          
+          <div style="display:flex; gap:10px;">
+            <button class="btn btn-primary" style="flex:1; height:60px; font-size:1.2rem;" id="mu-clicker-start" onclick="muStartClicker()">Start</button>
+            <button class="btn btn-danger-sm" style="flex:1; height:60px; font-size:1.2rem;" id="mu-clicker-stop" onclick="muStopClicker()" disabled>Stop</button>
+          </div>
+        </div>
+        
+        <!-- Mouse Jiggler View -->
+        <div id="mu-jiggler" style="display:none; flex-direction:column; gap:15px; padding:15px;">
+          <button class="btn btn-secondary" onclick="muShowView('menu')">← Back to Menu</button>
+          <h4 style="text-align:center; color:var(--primary); margin:0;">Mouse Jiggler</h4>
+          
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <label style="font-size:1rem; color:var(--fg);">Interval Speed:</label>
+            <select id="mu-jiggle-speed" class="form-control" style="width:150px;">
+              <option value="500">Fast (500ms)</option>
+              <option value="2000" selected>Medium (2s)</option>
+              <option value="5000">Slow (5s)</option>
+            </select>
+          </div>
+          
+          <div style="text-align:center; font-size:3rem; margin:10px 0; color:var(--fg); opacity:0.3; transition:opacity 0.3s;" id="mu-jiggle-icon">〰</div>
+          
+          <div style="display:flex; gap:10px;">
+            <button class="btn btn-primary" style="flex:1; height:60px; font-size:1.2rem;" id="mu-jiggler-start" onclick="muStartJiggler()">Start</button>
+            <button class="btn btn-danger-sm" style="flex:1; height:60px; font-size:1.2rem;" id="mu-jiggler-stop" onclick="muStopJiggler()" disabled>Stop</button>
+          </div>
+        </div>
+        
+        <!-- Draw Pad View -->
+        <div id="mu-drawpad" style="display:none; flex-direction:column; gap:10px; padding:15px; height: 100%;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <button class="btn btn-secondary" onclick="muShowView('menu')">← Back</button>
+            <div style="display:flex; gap:10px;">
+              <button class="btn btn-outline" id="mu-dp-mouse-btn" onclick="muSetDrawMode('mouse')" style="padding:5px 15px;">Mouse</button>
+              <button class="btn btn-primary" id="mu-dp-draw-btn" onclick="muSetDrawMode('draw')" style="padding:5px 15px;">Draw</button>
+            </div>
+          </div>
+          <div class="trackpad-draw" style="flex:1; background:var(--s2); border:2px dashed var(--primary); border-radius:12px; display:flex; align-items:center; justify-content:center; color:var(--fg-dim); user-select:none; touch-action:none;">
+            Touch and drag to draw
+          </div>
+        </div>
+
+        <!-- Drunk Mouse View -->
+        <div id="mu-drunk" style="display:none; flex-direction:column; gap:15px; padding:15px;">
+          <button class="btn btn-secondary" onclick="muShowView('menu')">← Back to Menu</button>
+          <h4 style="text-align:center; color:var(--primary); margin:0;">Drunk Mouse 🤪</h4>
+          
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+            <label style="font-size:1rem; color:var(--fg);">Twitch Delay:</label>
+            <select id="mu-drunk-speed" class="form-control" style="width:130px; text-align:center;">
+              <option value="1000">Crazy (1s)</option>
+              <option value="3000">Fast (3s)</option>
+              <option value="10000" selected>Medium (10s)</option>
+              <option value="30000">Sneaky (30s)</option>
+            </select>
+          </div>
+          
+          <div style="text-align:center; font-size:3rem; margin:10px 0; color:var(--fg); opacity:0.3; transition:opacity 0.3s;" id="mu-drunk-icon">🤪</div>
+          <div style="display:flex; gap:10px;">
+            <button class="btn btn-primary" style="flex:1; height:60px; font-size:1.2rem;" id="mu-drunk-start" onclick="muStartDrunk()">Start Prank</button>
+            <button class="btn btn-danger-sm" style="flex:1; height:60px; font-size:1.2rem;" id="mu-drunk-stop" onclick="muStopDrunk()" disabled>Stop</button>
+          </div>
+        </div>
+
+        <!-- Auto-Scroller View -->
+        <div id="mu-scroller" style="display:none; flex-direction:column; gap:15px; padding:15px;">
+          <button class="btn btn-secondary" onclick="muShowView('menu')">← Back to Menu</button>
+          <h4 style="text-align:center; color:var(--primary); margin:0;">Auto-Scroller 📜</h4>
+          
+          <div style="display:flex; flex-direction:column; gap:10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <label style="font-size:1rem; color:var(--fg);">Direction:</label>
+              <select id="mu-scroll-dir" class="form-control" style="width:120px; text-align:center;">
+                <option value="-1" selected>Down ⬇</option>
+                <option value="1">Up ⬆</option>
+              </select>
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <label style="font-size:1rem; color:var(--fg);">Speed:</label>
+              <select id="mu-scroll-speed" class="form-control" style="width:120px; text-align:center;">
+                <option value="8">Fast</option>
+                <option value="3" selected>Medium</option>
+                <option value="1">Slow</option>
+              </select>
+            </div>
+          </div>
+          
+          <div style="display:flex; gap:10px; margin-top:20px;">
+            <button class="btn btn-primary" style="flex:1; height:60px; font-size:1.2rem;" id="mu-scroll-start" onclick="muStartScroll()">Start</button>
+            <button class="btn btn-danger-sm" style="flex:1; height:60px; font-size:1.2rem;" id="mu-scroll-stop" onclick="muStopScroll()" disabled>Stop</button>
+          </div>
+        </div>
+
+        <!-- Presentation Remote View -->
+        <div id="mu-presenter" style="display:none; flex-direction:column; padding:15px; height: 100vh; gap:10px;">
+          <button class="btn btn-secondary" onclick="muShowView('menu')" style="margin-bottom:10px;">← Back to Menu</button>
+          <div style="flex:1; display:flex; flex-direction:column; gap:15px; padding-bottom:100px;">
+            <button class="btn btn-primary" style="flex:3; font-size:4rem; border-radius:24px; font-weight:800; box-shadow:0 10px 30px rgba(0,255,100,0.3); border:none;" onclick="sendKeyCommand('RIGHT')">NEXT<br><span style="font-size:1.2rem; opacity:0.8; font-weight:400;">Right Arrow</span></button>
+            <button class="btn btn-outline" style="flex:1; font-size:2rem; border-radius:24px; font-weight:700;" onclick="sendKeyCommand('LEFT')">PREV<br><span style="font-size:1rem; opacity:0.6; font-weight:400;">Left Arrow</span></button>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Remote Mouse Panel -->
+      <div class="tool-panel" id="tool-mouse">
+        <div class="tool-panel-head"><h3>Remote Mouse</h3><button class="tool-back" onclick="closeTool('mouse')">Back</button></div>
+        <div class="mouse-container" style="display:flex; flex-direction:column; height: 100%; padding:10px; gap:10px;">
+          <div class="trackpad" style="flex:1; background:var(--s2); border:1px solid var(--primary); border-radius:12px; display:flex; align-items:center; justify-content:center; color:var(--fg-dim); user-select:none; touch-action:none;">
+            Touch and drag to move
+          </div>
+          <div style="display:flex; gap:10px; height:80px;">
+            <button class="btn btn-outline" style="flex:1; font-size:1.2rem;" onclick="sendMouseClick('left')">Left Click</button>
+            <button class="btn btn-outline" style="flex:1; font-size:1.2rem;" onclick="sendMouseClick('right')">Right Click</button>
+          </div>
+        </div>
+      </div>
+      
+      <!-- Virtual Gamepad Panel -->
+      <div class="tool-panel" id="tool-gamepad">
+        <div class="tool-panel-head"><h3>Virtual Gamepad</h3><button class="tool-back" onclick="closeTool('gamepad')">Back</button></div>
+        <div class="gamepad-layout">
+          <!-- Left side -->
+          <div class="gp-side">
+            <div class="gp-bumpers">
+              <button class="btn btn-outline gp-btn-wide" onpointerdown="gpBtnPress(7)" onpointerup="gpBtnRelease(7)" onpointerleave="gpBtnRelease(7)">L2</button>
+              <button class="btn btn-outline gp-btn-wide" onpointerdown="gpBtnPress(5)" onpointerup="gpBtnRelease(5)" onpointerleave="gpBtnRelease(5)">L1</button>
+            </div>
+            
+            <div class="gp-dpad">
+              <button class="btn btn-outline gp-dpad-btn up" onpointerdown="gpDpad(1)" onpointerup="gpDpad(0)" onpointerleave="gpDpad(0)">▲</button>
+              <button class="btn btn-outline gp-dpad-btn left" onpointerdown="gpDpad(7)" onpointerup="gpDpad(0)" onpointerleave="gpDpad(0)">◀</button>
+              <div class="gp-dpad-center"></div>
+              <button class="btn btn-outline gp-dpad-btn right" onpointerdown="gpDpad(3)" onpointerup="gpDpad(0)" onpointerleave="gpDpad(0)">▶</button>
+              <button class="btn btn-outline gp-dpad-btn down" onpointerdown="gpDpad(5)" onpointerup="gpDpad(0)" onpointerleave="gpDpad(0)">▼</button>
+            </div>
+            
+            <div id="gpBaseL" class="gp-analog-base">
+              <div id="gpStickL" class="gp-analog-stick"></div>
+            </div>
+          </div>
+          
+          <!-- Center -->
+          <div class="gp-center">
+            <button class="btn btn-ghost gp-menu-btn" onpointerdown="gpBtnPress(9)" onpointerup="gpBtnRelease(9)" onpointerleave="gpBtnRelease(9)">Select</button>
+            <button class="btn btn-ghost gp-menu-btn" onpointerdown="gpBtnPress(10)" onpointerup="gpBtnRelease(10)" onpointerleave="gpBtnRelease(10)">Start</button>
+          </div>
+          
+          <!-- Right side -->
+          <div class="gp-side">
+            <div class="gp-bumpers">
+              <button class="btn btn-outline gp-btn-wide" onpointerdown="gpBtnPress(8)" onpointerup="gpBtnRelease(8)" onpointerleave="gpBtnRelease(8)">R2</button>
+              <button class="btn btn-outline gp-btn-wide" onpointerdown="gpBtnPress(6)" onpointerup="gpBtnRelease(6)" onpointerleave="gpBtnRelease(6)">R1</button>
+            </div>
+            
+            <div class="gp-action-buttons">
+              <button class="btn btn-outline gp-action-btn y" onpointerdown="gpBtnPress(4)" onpointerup="gpBtnRelease(4)" onpointerleave="gpBtnRelease(4)">Y</button>
+              <button class="btn btn-outline gp-action-btn x" onpointerdown="gpBtnPress(3)" onpointerup="gpBtnRelease(3)" onpointerleave="gpBtnRelease(3)">X</button>
+              <button class="btn btn-outline gp-action-btn b" onpointerdown="gpBtnPress(2)" onpointerup="gpBtnRelease(2)" onpointerleave="gpBtnRelease(2)">B</button>
+              <button class="btn btn-outline gp-action-btn a" onpointerdown="gpBtnPress(1)" onpointerup="gpBtnRelease(1)" onpointerleave="gpBtnRelease(1)">A</button>
+            </div>
+            
+            <div id="gpBaseR" class="gp-analog-base">
+              <div id="gpStickR" class="gp-analog-stick"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      
       <div class="tool-panel" id="tool-constructor">
         <div class="tool-panel-head"><h3>Script Builder</h3><button class="tool-back" onclick="closeTool('constructor')">Back</button></div>
 
@@ -668,7 +1119,7 @@
         <div class="slider-group"><label class="c-red">R</label><input type="range" id="neoR" min="0" max="255" value="0" oninput="neoUpdate()"><span class="slider-val" id="neoRV">0</span></div>
         <div class="slider-group"><label class="c-green">G</label><input type="range" id="neoG" min="0" max="255" value="255" oninput="neoUpdate()"><span class="slider-val" id="neoGV">255</span></div>
         <div class="slider-group"><label class="c-blue">B</label><input type="range" id="neoB" min="0" max="255" value="65" oninput="neoUpdate()"><span class="slider-val" id="neoBV">65</span></div>
-        <div class="color-dots"><div class="cdot" style="--c:#00ff41" onclick="neoSet(0,255,65)"></div><div class="cdot" style="--c:#ff3333" onclick="neoSet(255,0,0)"></div><div class="cdot" style="--c:#3388ff" onclick="neoSet(0,80,255)"></div><div class="cdot" style="--c:#ffcc00" onclick="neoSet(255,200,0)"></div><div class="cdot" style="--c:#aa33ff" onclick="neoSet(128,0,255)"></div></div>
+        <div class="color-dots"><div class="cdot" style="--c:rgb(var(--accentRGB))" onclick="neoSet(0,255,65)"></div><div class="cdot" style="--c:#ff3333" onclick="neoSet(255,0,0)"></div><div class="cdot" style="--c:#3388ff" onclick="neoSet(0,80,255)"></div><div class="cdot" style="--c:#ffcc00" onclick="neoSet(255,200,0)"></div><div class="cdot" style="--c:#aa33ff" onclick="neoSet(128,0,255)"></div></div>
         <button class="btn btn-primary full" onclick="neoApply()">Apply and Save</button>
       </div>
       <div class="tool-panel" id="tool-firmware">
@@ -676,7 +1127,7 @@
         <form method="POST" action="/update" enctype="multipart/form-data" id="otaForm"><div class="dropzone" id="dropzone" onclick="document.getElementById('fwFile').click()"><div class="dz-icon">^</div><div>Drop or tap .bin file</div><input type="file" id="fwFile" name="update" accept=".bin" style="display:none" onchange="fwPick(this)"></div><div id="fwInfo" class="fw-info" style="display:none"></div><div class="ota-bar-wrap" id="otaBarWrap" style="display:none"><div class="ota-bar" id="otaBar"></div></div><button type="submit" class="btn btn-primary full" id="flashBtn" disabled>Flash Firmware</button></form>
         <div style="margin-top: 15px; border-top: 1px dashed var(--b2); padding-top: 15px; text-align: center;">
           <div style="font-size: 0.72rem; color: var(--dim); margin-bottom: 8px;">For physical USB recovery / factory flash:</div>
-          <a href="flasher.html" style="display: block; text-decoration: none; font-size: 0.78rem; text-align: center; border: 1px solid rgba(0,255,65,0.25); color: #00ff41; background: rgba(0,255,65,0.03); padding: 10px; border-radius: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;">⚡ Launch Web Serial Flasher</a>
+          <a href="flasher.html" style="display: block; text-decoration: none; font-size: 0.78rem; text-align: center; border: 1px solid rgba(var(--accentRGB),0.25); color: rgb(var(--accentRGB)); background: rgba(var(--accentRGB),0.03); padding: 10px; border-radius: 8px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;">⚡ Launch Web Serial Flasher</a>
         </div>
       </div>
       <!-- ── TOOL: DEVICE INFO ── -->
@@ -693,7 +1144,7 @@
           <!-- Header -->
           <div class="pro-ai-header" style="margin-bottom:14px;">
             <div class="pro-ai-brand">
-              <div class="pro-ai-icon-wrap" style="background:rgba(0,255,65,0.12); border-color:rgba(0,255,65,0.3); color:var(--g);">
+              <div class="pro-ai-icon-wrap" style="background:rgba(var(--accentRGB),0.12); border-color:rgba(var(--accentRGB),0.3); color:var(--g);">
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6M9 13h6M9 17h4"/></svg>
               </div>
               <div class="pro-ai-title-wrap">
@@ -848,6 +1299,36 @@
       </div>
       <div class="tool-panel" id="tool-keyboard">
         <div class="tool-panel-head"><h3>Live Keyboard</h3><button class="tool-back" onclick="closeTool('keyboard')">Back</button></div>
+
+        <style>
+          .kb-screen-card{margin-bottom:14px;padding:12px}
+          .kb-screen-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+          .kb-screen-title{display:flex;align-items:center;gap:8px}
+          .kb-screen-actions{display:flex;gap:6px;flex-wrap:wrap}
+          .kb-screen-dot{width:9px;height:9px;border-radius:50%;background:var(--dim2);display:inline-block;transition:background .2s,box-shadow .2s}
+          .kb-screen-dot.live{background:var(--g);box-shadow:0 0 8px var(--g)}
+          .kb-screen-wrap{position:relative;width:100%;margin-top:10px;background:#000;border:1px solid var(--s3);border-radius:var(--radius-sm);overflow:hidden;min-height:170px;display:none;align-items:center;justify-content:center}
+          .kb-screen-wrap.shown{display:flex}
+          .kb-screen-img{width:100%;height:auto;display:none}
+          .kb-screen-hint{position:absolute;padding:0 18px;text-align:center;color:var(--dim);font-size:.82rem;line-height:1.5}
+        </style>
+        <!-- ── Live Target Screen (screenshot-on-action, auto-refresh) ── -->
+        <div class="card kb-screen-card">
+          <div class="kb-screen-head">
+            <div class="kb-screen-title"><span id="kbScreenDot" class="kb-screen-dot"></span><span class="card-head" style="margin:0">Target Screen</span></div>
+            <div class="kb-screen-actions">
+              <button class="btn btn-ghost btn-sm" id="kbScreenLive" onclick="kbScreenToggleLive()">⏸ Pause</button>
+              <button class="btn btn-ghost btn-sm" onclick="kbScreenGrabNow()" title="Grab one frame now">⟳ Grab</button>
+              <button class="btn btn-ghost btn-sm" onclick="kbScreenFull()" title="Fullscreen">⛶</button>
+              <button class="btn btn-danger-sm" onclick="killAgent()" title="Stop the agent running on the target">Kill</button>
+              <button class="btn btn-primary btn-sm" onclick="deployAgentPicker('screen')" title="Deploy the screen agent to the target">Deploy Agent</button>
+            </div>
+          </div>
+          <div class="kb-screen-wrap" id="kbScreenWrap">
+            <img id="kbScreen" class="kb-screen-img" alt="target screen">
+            <div class="kb-screen-hint" id="kbScreenHint">Waiting for the first frame — make sure the screen agent is running on the target (tap <b>Deploy Agent</b> on Windows, or run <code>screen_agent.py</code>).</div>
+          </div>
+        </div>
 
         <!-- ── Voice-to-Keystroke (Speech Dictation) Bar ── -->
         <div class="kb-voice-card">
@@ -1011,6 +1492,51 @@
         <div class="card" style="margin-top:16px">
           <div class="card-head">Keyboard Status</div>
           <div id="kbStatus" class="kb-status">Ready. Tap keys to send.</div>
+        </div>
+        
+        <!-- Remote Mouse Panel inside Live Keyboard -->
+        <div class="card" style="margin-top:16px; display:flex; flex-direction:column; height: 250px; padding:10px; gap:10px;">
+          <div class="trackpad" style="flex:1; background:var(--s2); border:1px solid var(--primary); border-radius:12px; display:flex; align-items:center; justify-content:center; color:var(--fg-dim); user-select:none; touch-action:none;">
+            Touch and drag to move
+          </div>
+          <div style="display:flex; gap:10px; height:60px;">
+            <button class="btn btn-outline" style="flex:1; font-size:1.1rem;" onclick="sendMouseClick('left')">Left Click</button>
+            <button class="btn btn-outline" style="flex:1; font-size:1.1rem;" onclick="sendMouseClick('right')">Right Click</button>
+          </div>
+        </div>
+      </div>
+      <div class="tool-panel" id="tool-terminal">
+        <div class="tool-panel-head"><h3>Terminal</h3><button class="tool-back" onclick="closeTool('terminal')">Back</button></div>
+        <style>
+          #termCard{padding:12px;box-sizing:border-box}
+          #termOut{background:#000;color:#d6e9d6;font-family:var(--mono);font-size:.8rem;line-height:1.45;white-space:pre-wrap;word-break:break-word;padding:12px;border:1px solid var(--s3);border-radius:var(--radius-sm);height:calc(100vh - 340px);min-height:280px;overflow:auto;margin:0}
+          .term-topbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap}
+          .term-bar{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+          .term-bar .input{flex:1;font-family:var(--mono);min-width:160px}
+          .term-dot{width:9px;height:9px;border-radius:50%;background:var(--dim2);display:inline-block}
+          .term-dot.live{background:var(--g);box-shadow:0 0 8px var(--g)}
+          #termCard:fullscreen,#termCard:-webkit-full-screen{height:100vh;width:100vw;padding:18px 20px;border-radius:0;background:var(--bg);display:flex;flex-direction:column;gap:12px;box-sizing:border-box}
+          #termCard:fullscreen .term-topbar,#termCard:-webkit-full-screen .term-topbar{margin-bottom:0}
+          #termCard:fullscreen #termOut,#termCard:-webkit-full-screen #termOut{flex:1 1 auto;height:auto;min-height:0;font-size:.9rem}
+          #termCard:fullscreen .term-bar,#termCard:-webkit-full-screen .term-bar{margin-top:0}
+          #termCard:fullscreen .input-hint,#termCard:-webkit-full-screen .input-hint{display:none}
+        </style>
+        <div class="card" id="termCard">
+          <div class="term-topbar">
+            <span style="display:flex;align-items:center;gap:8px"><span id="termDot" class="term-dot"></span><span class="card-head" style="margin:0">Target Shell</span></span>
+            <span style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn btn-ghost btn-sm" onclick="termFull()" title="Fullscreen" aria-label="Fullscreen">⛶</button>
+              <button class="btn btn-ghost btn-sm" onclick="termClear()">Clear</button>
+              <button class="btn btn-danger-sm" onclick="killAgent()" title="Stop the agent running on the target">Kill Agent</button>
+              <button class="btn btn-primary btn-sm" onclick="deployAgentPicker('term')" title="Deploy the terminal agent to the target">Deploy Agent</button>
+            </span>
+          </div>
+          <pre id="termOut">Not connected yet. Start the terminal agent on the target (tap Deploy Agent, or run terminal_agent.py), then type a command below.</pre>
+          <div class="term-bar">
+            <input id="termInput" class="input" placeholder="e.g.  whoami   ·   ls -la   ·   cd /home/pi" onkeydown="termKey(event)" autocomplete="off" spellcheck="false">
+            <button class="btn btn-primary" onclick="termRun()">Run</button>
+          </div>
+          <p class="input-hint" style="margin-top:8px">Commands run on the target through the on-device serial agent; output streams back over USB. <code>cd</code> persists between commands. ↑/↓ recall history.</p>
         </div>
       </div>
       <div class="tool-panel" id="tool-filemanager">
@@ -1285,7 +1811,7 @@
         <div class="card pro-ai-card" style="margin-bottom:15px;">
           <div class="pro-ai-header" style="margin-bottom:12px;">
             <div class="pro-ai-brand">
-              <div class="pro-ai-icon-wrap" style="background:rgba(0,255,65,0.12); border-color:rgba(0,255,65,0.3); color:var(--g);">
+              <div class="pro-ai-icon-wrap" style="background:rgba(var(--accentRGB),0.12); border-color:rgba(var(--accentRGB),0.3); color:var(--g);">
                 <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
               </div>
               <div class="pro-ai-title-wrap">
@@ -1314,9 +1840,9 @@
       
       <!-- Add to Vault Modal -->
       <div class="modal-overlay" id="addVaultModal" style="display:none; z-index:9999;">
-        <div class="modal-card pro-ai-card" style="max-width:440px; width:90%; border:1px solid rgba(0,255,65,0.3); background:rgba(12,12,12,0.95); backdrop-filter:blur(16px);">
+        <div class="modal-card pro-ai-card" style="max-width:440px; width:90%; border:1px solid rgba(var(--accentRGB),0.3); background:rgba(12,12,12,0.95); backdrop-filter:blur(16px);">
           <div class="modal-header" style="display:flex; align-items:center; gap:12px; margin-bottom:16px;">
-            <div class="pro-ai-icon-wrap" style="background:rgba(0,255,65,0.15); border-color:rgba(0,255,65,0.3); color:var(--g);">
+            <div class="pro-ai-icon-wrap" style="background:rgba(var(--accentRGB),0.15); border-color:rgba(var(--accentRGB),0.3); color:var(--g);">
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
             </div>
             <div>
@@ -1660,7 +2186,7 @@
           <button class="tool-back" onclick="closeTool('aiagent'); stopAgent()">Back</button>
         </div>
 
-        <div class="card pro-ai-card">
+        <div style="display:flex; flex-direction:column; flex:1; height: calc(100vh - 120px); padding: 0 12px; margin-bottom: 20px;">
           <!-- Status bar -->
           <div class="pro-ai-header" style="margin-bottom:10px; padding-bottom:8px;">
             <div class="pro-ai-brand">
@@ -1671,14 +2197,25 @@
           </div>
 
           <!-- Conversation log -->
-          <div class="agent-log pro-assistant-chat" id="agentLog" style="height:320px !important;">
+          <div class="agent-log pro-assistant-chat" id="agentLog" style="flex:1; min-height:450px !important; margin-bottom:10px; overflow-y:auto; padding-right:8px;">
             <div class="agent-entry agent-welcome">
               <div class="agent-entry-icon">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8.01" y2="16"/><line x1="16" y1="16" x2="16.01" y2="16"/></svg>
               </div>
               <div class="agent-entry-body">
-                <div class="agent-entry-label">GhostChip AI Agent Engine</div>
-                <div class="agent-entry-text">I am your autonomous HID agent. Ask me to generate and execute DuckyScript payloads, manage SD files, scan networks, or drive the RGB NeoPixel LED.<br><br><em>Try: "Open Spotlight on Mac and type Notes then press Enter"</em></div>
+                <div class="agent-entry-label">GhostChip AI Agent</div>
+                <div class="agent-entry-text">Hi there! 👋 I'm your GhostChip AI Agent. I can help you with:<br><br>
+                  <strong>💉 HID Injection</strong> — generate &amp; run DuckyScript payloads<br>
+                  <strong>🖱️ Mouse Control</strong> — move, click, jiggle, drunk mouse, auto-clicker<br>
+                  <strong>🎵 Media &amp; Slides</strong> — volume, playback, next/prev slide, black screen<br>
+                  <strong>💾 SD Card</strong> — create, read, write, delete files &amp; folders<br>
+                  <strong>📡 WiFi</strong> — scan, connect, passive &amp; active deauth testing<br>
+                  <strong>🐬 BLE</strong> — scan devices, Flipper Zero detection &amp; alert<br>
+                  <strong>🔐 Vault</strong> — read &amp; write encrypted credentials<br>
+                  <strong>💡 NeoPixel</strong> — set RGB colors or toggle LED<br>
+                  <strong>ℹ️ Device Info</strong> — chip, MAC, IP, firmware stats<br><br>
+                  <em>Try: "Start mouse jiggler" or "Send next slide command"</em>
+                </div>
               </div>
             </div>
           </div>
@@ -1693,52 +2230,23 @@
           </div>
 
           <!-- Input row -->
-          <div class="pro-input-card" style="margin-top:12px; margin-bottom:10px;">
-            <textarea id="agentInput" class="pro-input-textarea" placeholder="Tell the autonomous agent what action to execute on the target host..." rows="2" spellcheck="false" onkeydown="agentInputKeydown(event)"></textarea>
-            <div class="agent-btn-row" style="display:flex; gap:8px; margin-top:8px; justify-content:flex-end;">
-              <button class="btn btn-primary agent-run-btn" id="agentRunBtn" onclick="runAgentFromInput()">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-                <span>Run Agent</span>
-              </button>
-              <button class="btn btn-ghost" id="agentStopBtn" onclick="stopAgent()" disabled>
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
-                <span>Stop</span>
-              </button>
-              <button class="btn btn-ghost" onclick="clearAgentLog()">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-                <span>Clear</span>
-              </button>
-            </div>
+          <div class="agent-chat-input-wrapper" style="margin-top:auto; display:flex; gap:10px; align-items:flex-end; background:var(--s2); border:1px solid var(--b1); border-radius:18px; padding:8px 12px;">
+            <button id="agentVoiceBtn" onclick="toggleVoiceMode()" style="background:transparent; color:var(--dim); border:none; width:30px; height:36px; display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; transition:all 0.2s; padding:0;" title="Toggle Voice Mode">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" id="agentVoiceIcon"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+            </button>
+            <textarea id="agentInput" style="flex:1; background:transparent; border:none; outline:none; color:var(--white); font-family:var(--sans); font-size:0.9rem; resize:none; padding:8px 0; max-height:120px;" placeholder="Message GhostChip Agent..." rows="1" spellcheck="false" onkeydown="agentInputKeydown(event)"></textarea>
+            
+            <button id="agentRunBtn" onclick="runAgentFromInput()" style="background:var(--w); color:var(--bg); border:none; border-radius:50%; width:36px; height:36px; display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; transition:all 0.2s;">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+            </button>
+            <button id="agentStopBtn" onclick="stopAgent()" style="display:none; background:var(--error); color:white; border:none; border-radius:50%; width:36px; height:36px; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; transition:all 0.2s;">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            </button>
           </div>
-
-          <!-- Quick prompts -->
-          <div class="pro-presets-wrapper" style="margin-bottom:0;">
-            <div class="pro-os-label" style="font-size:0.65rem;">
-              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-              <span>QUICK ACTIONS</span>
-            </div>
-            <div class="pro-tags-grid">
-              <button class="pro-tag-chip" onclick="agentQuickPrompt('Open Spotlight on Mac and type Notes then press Enter')">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <span>Spotlight Notes</span>
-              </button>
-              <button class="pro-tag-chip" onclick="agentQuickPrompt('Open a terminal on Windows and run ipconfig')">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
-                <span>Win Terminal</span>
-              </button>
-              <button class="pro-tag-chip" onclick="agentQuickPrompt('List all files on the SD card')">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-                <span>List Files</span>
-              </button>
-              <button class="pro-tag-chip" onclick="agentQuickPrompt('Set the NeoPixel LED to red')">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-                <span>Red LED</span>
-              </button>
-              <button class="pro-tag-chip" onclick="agentQuickPrompt('Get device info and firmware version')">
-                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-                <span>Device Info</span>
-              </button>
-            </div>
+          <div style="text-align:center; margin-top:8px;">
+            <button class="btn btn-ghost" onclick="clearAgentLog()" style="font-size:0.7rem; padding:4px 8px; opacity:0.6;">
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>Clear Chat
+            </button>
           </div>
         </div>
       </div>
@@ -1820,12 +2328,10 @@
               <span class="ct-ai-badge">OpenRouter</span>
             </div>
             <select id="ctAiModelSelect" class="ct-ai-model-select">
-              <option value="google/gemini-2.0-flash-001" selected>Gemini 2.0 Flash</option>
-              <option value="deepseek/deepseek-chat">DeepSeek V3</option>
-              <option value="openai/gpt-4o-mini">GPT-4o Mini</option>
-              <option value="meta-llama/llama-3.3-70b-instruct">Llama 3.3 70B</option>
-              <option value="anthropic/claude-3.5-haiku">Claude 3.5 Haiku</option>
+              <option value="qwen/qwen3.7-flash" selected>Qwen 3.7 Flash</option>
               <option value="poolside/laguna-xs-2.1">Laguna XS 2.1</option>
+              <option value="z-ai/glm-5.3-flash:batch">GLM 5.3 Flash (Batch)</option>
+              <option value="google/gemma-4-26b-a4b-it">Gemma 4 26B</option>
             </select>
           </div>
 
@@ -1892,6 +2398,13 @@
     <section class="page" id="page-settings">
       <div class="section-head"><h2>Settings</h2></div>
 
+      <!-- Appearance / Theme -->
+      <div class="card">
+        <div class="card-head">🎨 Appearance</div>
+        <p class="input-hint" style="margin-bottom:10px">Pick a theme — applies instantly across the whole app.</p>
+        <div id="themeGrid" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(92px,1fr)); gap:8px;"></div>
+      </div>
+
       <!-- Connection -->
       <div class="card">
         <div class="card-head">🔗 Connection</div>
@@ -1901,6 +2414,72 @@
             <input type="text" id="ipInput" value="ghostchip.local" class="input" placeholder="ghostchip.local">
             <button class="btn btn-ghost" onclick="pingDevice()">PING</button>
           </div>
+        </div>
+      </div>
+
+      <!-- USB Serial (CDC) -->
+      <div class="card">
+        <div class="card-head">🔌 USB Serial (CDC)</div>
+        <p class="input-hint" style="margin-bottom:12px">The dongle exposes a USB serial port alongside HID (no reboot). With the console on, firmware logs stream to the port and <code>/upload</code> commands over serial save files into the <code>/serial</code> folder — browse them in the <strong>File Manager</strong>.</p>
+        <div class="input-group" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0;">
+          <label class="ct-toggle-label" style="margin-bottom:0">
+            <input type="checkbox" id="cdcConsoleToggle" class="ct-checkbox" onchange="cdcSetConsole(this.checked)">
+            <span class="ct-toggle-track"><span class="ct-toggle-thumb"></span></span>
+            <span class="ct-setting-label">Serial console&nbsp;<b id="cdcConsoleState" style="color:var(--dim)">…</b></span>
+          </label>
+          <span style="display:flex;align-items:center;gap:6px;color:var(--dim2);font-size:.8rem"><span id="cdcTermDot" style="width:8px;height:8px;border-radius:50%;background:var(--dim2);display:inline-block"></span><span id="cdcTermTxt">no terminal</span></span>
+        </div>
+      </div>
+
+      <!-- Access Point (device WiFi) -->
+      <div class="card">
+        <div class="card-head">📶 Access Point</div>
+        <div class="input-group">
+          <label>Network Name (SSID)</label>
+          <input type="text" id="apSsidInput" class="input" maxlength="32" placeholder="ghostchip">
+        </div>
+        <div class="input-group">
+          <label>Password <span style="color:var(--dim2)">(8–63 chars, or blank = open)</span></label>
+          <div class="input-row">
+            <input type="password" id="apPassInput" class="input" maxlength="63" placeholder="blank = open network">
+            <button class="btn btn-ghost" onclick="togglePass('apPassInput',this)">SHOW</button>
+          </div>
+        </div>
+        <p class="input-hint">Changing these <strong>reboots the device</strong> — you'll reconnect to the new network. The device address stays <code>192.168.4.1</code> / <code>ghostchip.local</code>.</p>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="saveApConfig()">Save &amp; Reboot</button>
+        </div>
+      </div>
+
+      <!-- Auto Run -->
+      <div class="card" id="autoRunCard">
+        <div class="card-head">⚡ Auto Run</div>
+        <div class="input-group" style="display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <label style="margin-bottom:0">Auto-Run is Active</label>
+            <p class="input-hint" style="margin-top:4px">/autorun/autorun.txt runs on boot.</p>
+          </div>
+          <button class="btn btn-abort" style="margin-left:10px; font-size:0.75rem; padding:6px 10px;" onclick="deleteAutoRun()">DISABLE & DELETE</button>
+        </div>
+      </div>
+
+      <!-- Button Actions -->
+      <div class="card">
+        <div class="card-head">🔘 Button Actions</div>
+        <p class="input-hint" style="margin-bottom:12px">Pick a script from the SD card for each device-button action. <strong style="color:#3b82f6">Single press</strong> → runs it with the LED blue; <strong style="color:#ef4444">double press</strong> → LED red. (You can also push the current editor script to a button from the Scripts tab's <strong>→BTN</strong> menu.) Press the button while a script runs to kill it.</p>
+        <div class="input-row">
+          <select id="btnActionSelect" class="input" style="flex:0 0 auto; max-width:150px;">
+            <option value="single">Single press</option>
+            <option value="double">Double press</option>
+            <option value="triple">Triple press</option>
+            <option value="long">Long press</option>
+          </select>
+          <select id="btnScriptSelect" class="input"><option value="">— choose a script —</option></select>
+          <button class="btn btn-primary" onclick="assignButtonRow()">Set</button>
+        </div>
+        <div id="btnAssignList" style="margin-top:12px; display:flex; flex-direction:column; gap:6px;"></div>
+        <div class="btn-row" style="margin-top:12px">
+          <button class="btn btn-ghost" onclick="loadButtonScripts()">Refresh</button>
         </div>
       </div>
 
@@ -1930,11 +2509,49 @@
             <input type="password" id="openrouterApiKeyInput" class="input" placeholder="sk-or-v1-...">
             <button class="btn btn-ghost" onclick="togglePass('openrouterApiKeyInput',this)">SHOW</button>
           </div>
-          <p class="input-hint">Used for GhostChip AI Agent &amp; Script Generation with poolside/laguna-xs-2.1</p>
+          <p class="input-hint">Saved to SD Card (/config/) &amp; Flash. Persists across firmware reflashes.</p>
         </div>
         <div class="btn-row">
           <button class="btn btn-primary" onclick="saveOpenRouterApiKey()">Save</button>
           <button class="btn btn-danger-sm" onclick="clearOpenRouterApiKey()">Clear</button>
+        </div>
+      </div>
+
+      <!-- Telegram Bot Control -->
+      <div class="card">
+        <div class="card-head">✈️ Telegram Bot Remote Agent</div>
+        <div class="input-group">
+          <label>Telegram Bot Token (from @BotFather)</label>
+          <div class="input-row">
+            <input type="password" id="tgTokenInput" class="input" placeholder="123456789:ABCdefGhIJKlmNoPQRsTUVwxyZ">
+            <button class="btn btn-ghost" onclick="togglePass('tgTokenInput',this)">SHOW</button>
+          </div>
+          <p class="input-hint">Stored to SD Card (/config/) &amp; Flash. Create bot via @BotFather on Telegram.</p>
+        </div>
+        <div class="input-group">
+          <label>Authorized Chat ID (Optional)</label>
+          <div class="input-row">
+            <input type="text" id="tgChatIdInput" class="input" placeholder="Auto-pairs on /start">
+            <button class="btn btn-ghost" onclick="fetchChatIdFromStatus()">AUTO</button>
+          </div>
+          <p class="input-hint">Leave blank to auto-pair with your Telegram account when you send /start.</p>
+        </div>
+        <div class="input-group">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-size:0.85rem;">
+            <input type="checkbox" id="tgEnableCheck" checked>
+            Enable Telegram Bot Listener
+          </label>
+        </div>
+        <div id="tgStatusCard" style="background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07); border-radius:8px; padding:10px 12px; margin-bottom:12px; font-size:0.82rem;">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <span>Bot Status:</span>
+            <span id="tgStatusBadge" style="font-weight:600; color:var(--text-dim, #888);">Checking...</span>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" onclick="saveTelegramConfig()">Save</button>
+          <button class="btn btn-ghost" onclick="testTelegramBot()">Test Ping</button>
+          <button class="btn btn-danger-sm" onclick="clearTelegramConfig()">Clear</button>
         </div>
       </div>
 
@@ -1946,6 +2563,10 @@
         <div class="input-group" id="wifiPassGroup" style="display:none">
           <label>Password for <strong id="wifiSelSsid"></strong></label>
           <input type="password" id="wifiPassInput" class="input" placeholder="WiFi password">
+          <label style="display:flex; align-items:center; gap:8px; margin: 8px 0; font-size:0.8rem; cursor:pointer;">
+            <input type="checkbox" id="wifiAutoConnectCheck" checked>
+            Save for Auto-Connect on Boot
+          </label>
           <button class="btn btn-primary full" onclick="connectWifi()">Connect</button>
         </div>
         <div class="wifi-status" id="wifiStatusCard">
@@ -1976,6 +2597,7 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="1"/><path d="M20.07 4.93a10 10 0 010 14.14M17.24 7.76a6 6 0 010 8.49M6.76 16.24a6 6 0 010-8.49M3.93 19.07a10 10 0 010-14.14"/></svg>
       <span>Scan</span>
     </button>
+
     <button class="nav-item" onclick="goPage('ai',this)">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a4 4 0 014 4c0 1.95-2 3-2 8h-4c0-5-2-6.05-2-8a4 4 0 014-4z"/><path d="M10 22h4M10 18h4"/></svg>
       <span>AI</span>
@@ -1984,12 +2606,13 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z"/></svg>
       <span>Tools</span>
     </button>
-    <button class="nav-item" onclick="goPage('settings',this)">
+    <button class="nav-item" onclick="showSettings()">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg>
       <span>Settings</span>
     </button>
   </nav>
 </div>
+
 
 <!-- ══ SIMULATOR MODAL ══ -->
 <div id="simOverlay" class="sim-overlay" style="display:none">
@@ -2017,6 +2640,309 @@
   </div>
 </div>
 
-<script src="app.js?v=20260509-fm4"></script>
+<script>
+// ══ MARAUDER UI ══════════════════════════════════════════════════════════════
+const MAR_POLL_INTERVAL = 2500; // ms between auto-polls
+let marPollTimer = null;
+let marPolling = true;
+let marApData  = []; // parsed AP list from Marauder output
+
+function marRun(cmd) {
+  deviceFetch('/marauder/run', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'cmd=' + encodeURIComponent(cmd)
+  }).then(r => r.json()).then(d => {
+    if (d.ok) {
+      marTermAdd('[CMD] ' + cmd, 'var(--g)');
+      setMarStatus(true);
+      if (d.disruptive) {
+        marShowScanOverlay(cmd);
+      }
+    } else {
+      marTermAdd('[ERR] ' + (d.error || 'unknown'), '#ef4444');
+    }
+  }).catch(() => marTermAdd('[ERR] Device unreachable', '#ef4444'));
+}
+
+// ── Seamless scan overlay ─────────────────────────────────────
+// Shows a non-blocking overlay while the radio is busy scanning.
+// Silently polls /marauder/status every 1.5s until the AP is back,
+// then hides itself — user never has to manually reconnect.
+function marShowScanOverlay(cmd) {
+  // Create overlay if not exists
+  let ov = document.getElementById('marScanOverlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'marScanOverlay';
+    ov.style.cssText = [
+      'position:fixed','top:0','left:0','width:100%','height:100%',
+      'background:rgba(10,10,20,0.88)','backdrop-filter:blur(6px)',
+      'display:flex','flex-direction:column','align-items:center','justify-content:center',
+      'z-index:9999','gap:20px'
+    ].join(';');
+    ov.innerHTML = `
+      <div style="width:56px;height:56px;border:3px solid rgba(99,102,241,0.3);border-top-color:#6366f1;border-radius:50%;animation:spin 1s linear infinite;"></div>
+      <div style="color:#e2e8f0;font-size:1.1rem;font-weight:700;letter-spacing:.04em;">📡 WiFi Scanning…</div>
+      <div id="marScanCmd" style="color:#6366f1;font-family:monospace;font-size:0.85rem;"></div>
+      <div style="color:#94a3b8;font-size:0.8rem;max-width:280px;text-align:center;line-height:1.5;">
+        The radio is busy scanning.<br>
+        The page will <strong style="color:#e2e8f0;">auto-reconnect</strong> when done.
+      </div>
+      <div id="marScanDots" style="color:#4ade80;font-family:monospace;font-size:0.75rem;letter-spacing:.1em;"></div>`;
+    document.body.appendChild(ov);
+  }
+  document.getElementById('marScanCmd').textContent = '> ' + cmd;
+  ov.style.display = 'flex';
+
+  let dots = 0;
+  const dotEl = document.getElementById('marScanDots');
+  const dotTimer = setInterval(() => {
+    dots = (dots + 1) % 4;
+    dotEl.textContent = 'reconnecting' + '.'.repeat(dots);
+  }, 500);
+
+  // Poll status until AP is back
+  let attempts = 0;
+  const pollStatus = () => {
+    fetch('/marauder/status', { signal: AbortSignal.timeout(1200) })
+      .then(r => r.json())
+      .then(() => {
+        // AP responded — we're back!
+        clearInterval(dotTimer);
+        ov.style.display = 'none';
+        marTermAdd('[AP] Connection restored ✓', '#4ade80');
+        marFetchOutput(); // immediately refresh output
+      })
+      .catch(() => {
+        // Still down — keep polling, max 60 attempts (~90s)
+        attempts++;
+        if (attempts < 60) setTimeout(pollStatus, 1500);
+        else {
+          clearInterval(dotTimer);
+          ov.style.display = 'none';
+          marTermAdd('[WARN] AP did not restore — check device', '#fbbf24');
+        }
+      });
+  };
+  // First poll after a short delay (give AP time to go down then come back)
+  setTimeout(pollStatus, 2000);
+}
+
+
+function marRunCustom() {
+  const cmd = document.getElementById('marCmd').value.trim();
+  if (!cmd) return;
+  marRun(cmd);
+  document.getElementById('marCmd').value = '';
+}
+
+function marStop() {
+  deviceFetch('/marauder/stop', { method: 'POST' })
+    .then(() => { marTermAdd('[STOP] All attacks stopped', '#fbbf24'); setMarStatus(false); })
+    .catch(() => marTermAdd('[ERR] Stop failed', '#ef4444'));
+}
+
+function marDeauth() {
+  const target = document.getElementById('marDeauthTarget').value.trim();
+  if (!target) { toast('Enter a BSSID or AP index first', 'warn'); return; }
+  // If target is a number (index), select that AP from our list
+  if (/^\d+$/.test(target)) {
+    const idx = parseInt(target);
+    if (marApData[idx]) {
+      const bssid = marApData[idx].bssid;
+      marRun('deauth -b ' + bssid);
+      marTermAdd('[DEAUTH] Targeting ' + marApData[idx].ssid + ' (' + bssid + ')', '#ef4444');
+    } else {
+      toast('AP index ' + idx + ' not in scan list — run Scan APs first', 'warn');
+    }
+  } else {
+    marRun('deauth -b ' + target);
+    marTermAdd('[DEAUTH] Targeting ' + target, '#ef4444');
+  }
+}
+
+function marClearOutput() {
+  deviceFetch('/marauder/clear', { method: 'POST' });
+  const t = document.getElementById('marTerminal');
+  t.innerHTML = '<span class="t-dim">// Output cleared</span>';
+}
+
+// ── Auto-poll toggle ─────────────────────────────────────────
+function marTogglePoll() {
+  marPolling = !marPolling;
+  const btn = document.getElementById('marPollBtn');
+  if (marPolling) {
+    btn.textContent = 'AUTO ●';
+    btn.style.color = 'var(--g)';
+    btn.style.borderColor = 'rgba(var(--accentRGB),0.3)';
+    btn.style.background = 'rgba(var(--accentRGB),0.08)';
+    marStartPoll();
+  } else {
+    btn.textContent = 'AUTO ○';
+    btn.style.color = 'var(--dim)';
+    btn.style.borderColor = 'var(--b1)';
+    btn.style.background = '';
+    if (marPollTimer) { clearInterval(marPollTimer); marPollTimer = null; }
+  }
+}
+
+function marStartPoll() {
+  if (marPollTimer) clearInterval(marPollTimer);
+  if (marPolling) {
+    marPollTimer = setInterval(marFetchOutput, MAR_POLL_INTERVAL);
+  }
+}
+
+// ── Fetch output from /marauder/output ───────────────────────
+let marLastLineCount = 0;
+function marFetchOutput() {
+  deviceFetch('/marauder/output')
+    .then(r => r.json())
+    .then(data => {
+      setMarStatus(data.active);
+      const lines = data.lines || [];
+      if (lines.length > marLastLineCount) {
+        const newLines = lines.slice(marLastLineCount);
+        marLastLineCount = lines.length;
+        newLines.forEach(l => marTermAdd(l));
+        marParseApLines(lines);
+      }
+    })
+    .catch(() => {});
+}
+
+function marTermAdd(text, color) {
+  const t = document.getElementById('marTerminal');
+  // Remove placeholder
+  if (t.querySelector('.t-dim')) t.innerHTML = '';
+  const el = document.createElement('div');
+  el.style.cssText = 'padding:1px 0; word-break:break-all; line-height:1.5;';
+  if (color) el.style.color = color;
+  const ts = new Date().toTimeString().slice(0,8);
+  el.innerHTML = '<span style="color:var(--dim2);">[' + ts + ']</span> ' + escHtml(text);
+  t.appendChild(el);
+  t.scrollTop = t.scrollHeight;
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── Native Scan for APs (Replaces Marauder scanap) ───────────
+function marNativeScan() {
+  marTermAdd('[SYSTEM] Initiating native AP scan (no disconnect)...', '#3b82f6');
+  document.getElementById('marScanBtn').innerHTML = '<span class="loader" style="width:12px;height:12px;border-width:2px;"></span> Scanning...';
+  
+  deviceFetch('/wifiscan')
+    .then(r => r.json())
+    .then(data => {
+      marApData = data.map((ap, i) => ({
+        idx: i,
+        ssid: ap.ssid,
+        bssid: ap.bssid,
+        ch: ap.channel,
+        rssi: ap.rssi
+      }));
+      renderMarApList();
+      marTermAdd('[SYSTEM] Found ' + data.length + ' APs via native scan.', '#4ade80');
+      document.getElementById('marScanBtn').innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg> Scan APs';
+    })
+    .catch(e => {
+      marTermAdd('[ERROR] Native scan failed: ' + e, '#ef4444');
+      document.getElementById('marScanBtn').innerHTML = 'Scan Failed';
+      setTimeout(() => {
+        document.getElementById('marScanBtn').innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg> Scan APs';
+      }, 2000);
+    });
+}
+
+// ── Parse Marauder scan output to extract AP list (Fallback) ─
+// Marauder prints lines like: "0) SSID: FooBar BSSID: AA:BB:CC:DD:EE:FF CH: 6 RSSI: -72"
+function marParseApLines(lines) {
+  const found = [];
+  lines.forEach(l => {
+    // Match Marauder standard AP line
+    const m = l.match(/^(\d+)\)\s+(.+?)\s+BSSID:\s*([0-9A-Fa-f:]{17})\s+CH:\s*(\d+)\s+RSSI:\s*(-?\d+)/i);
+    if (m) {
+      found.push({ idx: parseInt(m[1]), ssid: m[2].replace(/^SSID:/,'').trim(), bssid: m[3], ch: m[4], rssi: parseInt(m[5]) });
+    }
+  });
+  if (found.length > 0) {
+    marApData = found;
+    renderMarApList();
+  }
+}
+
+function renderMarApList() {
+  const el = document.getElementById('marApContent');
+  if (marApData.length === 0) {
+    el.innerHTML = 'Run <strong style="color:var(--g);">Scan APs</strong> to discover networks…';
+    return;
+  }
+  el.innerHTML = marApData.map((ap, i) => {
+    const rssiColor = ap.rssi > -60 ? '#4ade80' : ap.rssi > -75 ? '#fbbf24' : '#ef4444';
+    const bars = ap.rssi > -60 ? '▂▄▆█' : ap.rssi > -75 ? '▂▄▆░' : '▂▄░░';
+    return `<div class="mar-ap-row" onclick="marSelectAp(${i})" id="marAp${i}">
+      <span style="font-family:var(--mono);font-size:0.63rem;color:var(--dim2);min-width:18px;">${i}</span>
+      <span class="mar-ap-ssid">${escHtml(ap.ssid)}</span>
+      <span class="mar-ap-ch">CH${ap.ch}</span>
+      <span class="mar-ap-bssid">${ap.bssid}</span>
+      <span class="mar-ap-rssi" style="color:${rssiColor};">${ap.rssi}</span>
+      <span style="font-family:var(--mono);font-size:0.6rem;color:${rssiColor};">${bars}</span>
+    </div>`;
+  }).join('');
+}
+
+function marSelectAp(i) {
+  document.querySelectorAll('.mar-ap-row').forEach(r => r.classList.remove('selected'));
+  const row = document.getElementById('marAp' + i);
+  if (row) row.classList.add('selected');
+  document.getElementById('marDeauthTarget').value = marApData[i] ? marApData[i].bssid : i;
+  toast('Selected: ' + (marApData[i] ? marApData[i].ssid : 'AP ' + i), 'ok');
+}
+
+function setMarStatus(active) {
+  const dot = document.getElementById('marStatusDot');
+  const txt = document.getElementById('marStatusTxt');
+  const termDot = document.getElementById('marTermDot');
+  if (active) {
+    dot.style.background = '#ef4444';
+    dot.style.boxShadow = '0 0 8px #ef4444';
+    txt.textContent = 'ACTIVE';
+    termDot.style.background = '#ef4444';
+    termDot.style.animation = 'pulse 1s infinite';
+  } else {
+    dot.style.background = '#555';
+    dot.style.boxShadow = 'none';
+    txt.textContent = 'Idle';
+    termDot.style.background = '#555';
+    termDot.style.animation = 'none';
+  }
+}
+
+// Hook into page switch to start/stop polling
+const _origGoPage = typeof goPage === 'function' ? goPage : null;
+function goPage(id, el) {
+  if (id === 'marauder') {
+    marLastLineCount = 0;
+    if (marPolling) marStartPoll();
+  } else {
+    if (marPollTimer) { clearInterval(marPollTimer); marPollTimer = null; }
+  }
+  // call original
+  if (_origGoPage) _origGoPage(id, el);
+  else {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    const pg = document.getElementById('page-' + id);
+    if (pg) pg.classList.add('active');
+    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+    if (el) el.classList.add('active');
+  }
+}
+// ── END MARAUDER ─────────────────────────────────────────────
+</script>
+<script src="app.js?v=20261223-pwa3"></script>
+<!-- ── GhostChip USB-CDC serial panel (self-contained, injected) ───────────── -->
 </body>
 </html>
